@@ -1,0 +1,45 @@
+<!doctype html><html lang=zh-CN><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>例题6-6 小球下落 (Dropping Balls, UVa 679) · 五里雾</title><meta name=description content="如堕五里雾，一个爱设计的程序员。"><link rel=canonical href=https://dzxmxd.github.io/%E4%BE%8B%E9%A2%986-6-%E5%B0%8F%E7%90%83%E4%B8%8B%E8%90%BD-dropping-balls-uva-679/><link rel=stylesheet href=/css/blog.css><link rel=alternate type=application/rss+xml title=五里雾 href=https://dzxmxd.github.io/index.xml></head><body><a class=skip href=#main>跳到正文</a><header class=masthead><a class=wordmark href=/>五里雾</a><nav aria-label=主导航><a href=/>文章</a>
+<a href=/tileline/>时间线</a>
+<a href=/index.xml>RSS</a></nav></header><main id=main><article class=article><header class=intro><time datetime=2020-09-21>2020 年 09 月 21 日</time><h1>例题6-6 小球下落 (Dropping Balls, UVa 679)</h1><ul class=terms><li><a href=/%E5%88%B7%E9%A2%98%E8%AE%B0%E5%BD%95/>刷题记录</a></li></ul></header><div class=prose><p>刘汝佳 《算法竞赛入门经典》 例题6-6 小球下落 (Dropping Balls, UVa 679) python实现<br>AcWing 1258 与本题基本一致，题目描述不太一样，内容是一样的，代码在AcWing中AC了。</p><p><br>有一棵二叉树，最大深度为D，且所有叶子的深度都相同。所有结点从上到下从左到右 编号为1, 2, 3,…, 2D-1。在结点1处放一个小球，它会往下落。每个内结点上都有一个开关， 初始全部关闭，当每次有小球落到一个开关上时，状态都会改变。当小球到达一个内结点 时，如果该结点上的开关关闭，则往左走，否则往右走，直到走到叶子结点。</p><div class=wp-block-image><figure class="aligncenter size-full"><img alt class=wp-image-1052 src=/wp-content/uploads/2022/03/%E5%88%98%E6%B1%9D%E4%BD%B3UVA679%E4%BA%8C%E5%8F%89%E6%A0%91.png></figure></div><p>一些小球从结点1处依次开始下落，最后一个小球将会落到哪里呢？输入叶子深度D和 小球个数I，输出第I个小球最后所在的叶子编号。假设I不超过整棵树的叶子个数。D≤20。 输入最多包含1000组数据。</p><p>AcWing上的要求是</p><h5 id=输入格式>输入格式：</h5><p>一行包含两个用空格隔开的整数 D 和 I。</p><h5><a></a><a></a>输出格式：</h5><p>对应输出第 I 个小球下落停止时的叶子序号。</p><h5><a></a><a></a>数据范围</h5><p>2 ≤ D ≤ 20,<br>1 ≤ I ≤ 524288</p><h5 id=输入样例>输入样例：</h5><pre tabindex=0><code>4 2
+</code></pre><h5><a></a><a></a>输出样例：</h5><pre tabindex=0><code>12
+</code></pre><pre tabindex=0><code>def fa(x,y,switch):
+    if(switch == 0):
+        x = x+1
+        y = y*2
+        switch = 1
+    else:
+        x = x+1
+        y = y*2+1
+        switch = 0
+    return x,y,switch
+
+import sys
+try:
+    while True:
+        line=sys.stdin.readline().strip()
+        if line == &#39;&#39;:
+            break
+        k,n=map(int,line.split())
+except:
+    pass
+
+lst=[]
+for j in range(1,k+1):
+    temp = []
+    for i in range(2**(j-1),2**j-1+1): #-1是最后一个，但range不包括，所以需要+1
+        temp.append(0)
+    lst.append(temp)
+
+x = 0
+y = 0
+y_last = 0
+for p in range(n):
+    x , y = 0 , 0
+    for j in range(k):
+        switch = lst[x][y]
+        x_temp,y_temp,switch = fa(x,y,switch)
+        lst[x][y] = switch
+        y_last = y # 取最后一个数的时候需要y值。
+        x,y = x_temp,y_temp
+print([i for i in range(2**(k-1),2**k-1+1)][y_last]) #因为直接存的0，1，没有再改。
+</code></pre></div><ul class="terms tag-list" aria-label=标签><li><a href=/tag/uva/>#UVa</a></li><li><a href=/tag/%E4%BA%8C%E5%8F%89%E6%A0%91/>#二叉树</a></li><li><a href=/tag/%E7%AE%97%E6%B3%95/>#算法</a></li></ul></article></main><footer class=foot><a href=/>五里雾</a></footer></body></html>

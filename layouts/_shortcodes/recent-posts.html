@@ -1,6 +1,0 @@
-<ul>
-  {{ $posts := where site.RegularPages "Section" "posts" }}
-  {{ range first 15 $posts.ByDate.Reverse }}
-    <li><a href="{{ .RelPermalink }}">{{ .LinkTitle }}</a></li>
-  {{ end }}
-</ul>

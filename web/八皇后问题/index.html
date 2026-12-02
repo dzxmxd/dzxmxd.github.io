@@ -1,0 +1,22 @@
+<!doctype html><html lang=zh-CN><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>八皇后问题 · 五里雾</title><meta name=description content="如堕五里雾，一个爱设计的程序员。"><link rel=canonical href=https://dzxmxd.github.io/%E5%85%AB%E7%9A%87%E5%90%8E%E9%97%AE%E9%A2%98/><link rel=stylesheet href=/css/blog.css><link rel=alternate type=application/rss+xml title=五里雾 href=https://dzxmxd.github.io/index.xml></head><body><a class=skip href=#main>跳到正文</a><header class=masthead><a class=wordmark href=/>五里雾</a><nav aria-label=主导航><a href=/>文章</a>
+<a href=/tileline/>时间线</a>
+<a href=/index.xml>RSS</a></nav></header><main id=main><article class=article><header class=intro><time datetime=2020-09-12>2020 年 09 月 12 日</time><h1>八皇后问题</h1><ul class=terms><li><a href=/%E5%88%B7%E9%A2%98%E8%AE%B0%E5%BD%95/>刷题记录</a></li></ul></header><div class=prose><h5 id=python实现>python实现</h5><pre tabindex=0><code>ans=0
+def search(num=0,lst=[]):
+    if(num==8):
+        global ans
+        ans+=1
+        print(lst)
+        print(&#34;ans=&#34;,ans)
+    else:
+        for i in range(8):
+            ok=True
+            for j in lst:
+                if(i==j[1] or (i+num)==(j[0]+j[1]) or (num-i)==(j[0]-j[1])):
+                    ok=False
+                    break
+            if ok:
+                lst.append((num,i))
+                search(num+1,lst)
+                lst.pop()
+search(0)
+</code></pre></div></article></main><footer class=foot><a href=/>五里雾</a></footer></body></html>

@@ -1,0 +1,45 @@
+<!doctype html><html lang=zh-CN><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>142. 环形链表 II · 五里雾</title><meta name=description content="如堕五里雾，一个爱设计的程序员。"><link rel=canonical href=https://dzxmxd.github.io/142-%E7%8E%AF%E5%BD%A2%E9%93%BE%E8%A1%A8-ii/><link rel=stylesheet href=/css/blog.css><link rel=alternate type=application/rss+xml title=五里雾 href=https://dzxmxd.github.io/index.xml></head><body><a class=skip href=#main>跳到正文</a><header class=masthead><a class=wordmark href=/>五里雾</a><nav aria-label=主导航><a href=/>文章</a>
+<a href=/tileline/>时间线</a>
+<a href=/index.xml>RSS</a></nav></header><main id=main><article class=article><header class=intro><time datetime=2022-01-04>2022 年 01 月 04 日</time><h1>142. 环形链表 II</h1><ul class=terms><li><a href=/%E5%88%B7%E9%A2%98%E8%AE%B0%E5%BD%95/>刷题记录</a></li><li><a href=/%E5%88%B7%E9%A2%98%E8%AE%B0%E5%BD%95/%E5%89%91%E6%8C%87offer/>剑指offer</a></li></ul></header><div class=prose><p><a href=https://leetcode-cn.com/problems/linked-list-cycle-ii/>原题连接 环形链表 II</a></p><p><a href=https://leetcode-cn.com/problems/linked-list-cycle/>类似题目 环形链表</a></p><p><strong>题目描述：</strong></p><p>给定一个链表的头节点  head ，返回链表开始入环的第一个节点。 如果链表无环，则返回 null。</p><p>如果链表中有某个节点，可以通过连续跟踪 next 指针再次到达，则链表中存在环。 为了表示给定链表中的环，评测系统内部使用整数 pos 来表示链表尾连接到链表中的位置（索引从 0 开始）。如果 pos 是 -1，则在该链表中没有环。注意：pos 不作为参数进行传递，仅仅是为了标识链表的实际情况。</p><p>不允许修改 链表。</p><p><strong>示例 1：</strong></p><figure class="wp-block-image size-full"><img alt class=wp-image-1590 src=/wp-content/uploads/2022/04/L7LD5H9SE9WPLIESA.png></figure><pre tabindex=0><code>输入：head = [3,2,0,-4], pos = 1
+输出：返回索引为 1 的链表节点
+</code></pre><p>解释：链表中有一个环，其尾部连接到第二个节点。<br></p><p><strong>示例 2：</strong></p><figure class="wp-block-image size-full"><img alt class=wp-image-1591 src=/wp-content/uploads/2022/04/9HLYUK5D43IZB2PHJH.png></figure><pre tabindex=0><code>输入：head = [1,2], pos = 0
+输出：返回索引为 0 的链表节点
+解释：链表中有一个环，其尾部连接到第一个节点。
+</code></pre><p><br><strong>示例 3：</strong></p><figure class="wp-block-image size-full"><img alt class=wp-image-1592 src=/wp-content/uploads/2022/04/CN84DP7GG3FVOERP15Y.png></figure><pre tabindex=0><code>输入：head = [1], pos = -1
+输出：返回 null
+解释：链表中没有环。
+</code></pre><figure class="wp-block-image size-full"><img alt class=wp-image-1593 src=/wp-content/uploads/2022/04/image-18.png><figcaption>大厂频繁考题</figcaption></figure><p>本题思路十分难想，但往年的408考过这一题，刷王道时做过了，所以在有思路的前提下显得本题并不难，而这个寻找思路的过程，是极为困难的，即便考虑到了双指针，也不是很容易能想到思路，或许只有那种刷题带来的敏感性才能给人以顿悟吧。因此本文不再赘述哈希表解法，直接证明快慢双指针算法的正确性。</p><figure class="wp-block-image size-full"><img alt class=wp-image-1596 src=/wp-content/uploads/2022/04/image-19.png></figure><p>我们使用两个指针，快指针 fast 与慢指针 slow。它们起始都位于链表的头部。随后，slow 指针每次向后移动一个位置，而 fast 指针向后移动两个位置。如果链表中存在环，则 fast 指针最终将再次与 slow 指针在环中相遇。</p><p>假设相遇时在k点，则有：</p><pre tabindex=0><code>快指针走过了：x + y + n * (y + z)
+慢指针走过了：x + y
+</code></pre><p>n 为快指针绕过的圈数，而此时还有条件：<strong>快指针走过的距离是慢指针的二倍</strong>，则有：</p><pre tabindex=0><code>x + y + n * (y + z) = 2 * (x + y)
+进而有：
+n * (y + z) = x + y
+x = (n - 1) * y + (n - 1) * z + z
+x = (n - 1) * (y + z) + z
+</code></pre><p>这时我们能发现，x 就等于（n - 1）圈的距离加上 z 的距离，那假如此时我们让一个指针 p 从head开始向后每次走一步，另一个指针 q 从 k 处开始每次走一步，那么当 p 走到环入口时，q 走了 n - 1 圈加上 z 的距离，恰好为环入口，因此，快慢指针可解决本题。</p><p>我的代码：</p><pre tabindex=0><code>/**
+ * Definition for singly-linked list.
+ * struct ListNode {
+ *     int val;
+ *     ListNode *next;
+ *     ListNode(int x) : val(x), next(NULL) {}
+ * };
+ */
+class Solution {
+public:
+    ListNode *detectCycle(ListNode *head) {
+        ListNode * i = head, * j = head;
+        while(i)
+        {
+            j = j-&gt;next;
+            if(i-&gt;next &amp;&amp; i-&gt;next-&gt;next) i = i-&gt;next-&gt;next;
+            else return nullptr;
+            if(i == j) break;
+        }
+        i = head;
+        while(i != j){
+            i = i-&gt;next;
+            j = j-&gt;next;
+        }
+        return i;
+    }
+};
+</code></pre><figure class="wp-block-image size-full"><img alt class=wp-image-1584 src=/wp-content/uploads/2022/04/image-17.png></figure></div></article></main><footer class=foot><a href=/>五里雾</a></footer></body></html>

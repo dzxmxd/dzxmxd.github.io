@@ -1,0 +1,277 @@
+<!doctype html><html lang=zh-CN><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>UE5 增量垃圾回收 (Incremental Garbage Collection) · 五里雾</title><meta name=description content="如堕五里雾，一个爱设计的程序员。"><link rel=canonical href=https://dzxmxd.github.io/ue5-incremental-garbage-collection/><link rel=stylesheet href=/css/blog.css><link rel=alternate type=application/rss+xml title=五里雾 href=https://dzxmxd.github.io/index.xml></head><body><a class=skip href=#main>跳到正文</a><header class=masthead><a class=wordmark href=/>五里雾</a><nav aria-label=主导航><a href=/>文章</a>
+<a href=/tileline/>时间线</a>
+<a href=/index.xml>RSS</a></nav></header><main id=main><article class=article><header class=intro><time datetime=2025-04-01>2025 年 04 月 01 日</time><h1>UE5 增量垃圾回收 (Incremental Garbage Collection)</h1><ul class=terms><li><a href=/ue5/gc/>GC</a></li><li><a href=/ue5/>UE5</a></li></ul></header><div class=prose><h1 id=ue5-增量垃圾回收-incremental-garbage-collection>UE5 增量垃圾回收 (Incremental Garbage Collection)</h1><p><a href=https://dev.epicgames.com/documentation/zh-cn/unreal-engine/incremental-garbage-collection-in-unreal-engine>增量垃圾回收</a>是 UE 5.4 版本提供的一个新的垃圾回收的方案，其主要是将原始的可达性分析部分，改为分帧执行，以减少 GC 执行时的卡顿感，能提供较优的体验，尤其对于 UObject 数量较多的项目，对于单帧瓶颈、性能峰值的优化很有帮助，目前这一方案还是 Experimental 的，并且需要替换项目中 UPROPERTY 标记的裸指针到 TObjectPtr 才可以启用，项目可以斟酌替换，修改的代码并不复杂，并且有一部分逻辑已经默认启用了，应该也不会有太多问题。</p><blockquote><p>支持引擎版本：5.4
+笔者引擎版本：5.5.3
+P.S. 推荐 5.5 以后版本再启用，5.5 也有一些更新与修复</p></blockquote><h2 id=一指针替换>一、指针替换</h2><p>官方提供了指针替换的工具，可以查看如下文档：</p><p><a href="https://dev.epicgames.com/documentation/en-us/unreal-engine/unreal-engine-5-migration-guide?application_version=5.0#optionalconversiontool">Optional Conversion Tool</a></p><p>这里简述一下：引擎路径换成自己的</p><ol><li>Engine\Programs\UnrealHeaderTool\Config\DefaultEngine.ini 添加修改 NonEngineNativePointerMemberBehavior=AllowAndLog</li><li>Rebuild Project（以便保证搜集到所有的原始指针的 log）</li><li>引擎 Program 编译 UnrealObjectPtrTool，发布版引擎可以执行直接步骤 4</li><li>Engine\Binaries\Win64\ 路径下编译出的 UnrealObjectPtrTool.exe 添加参数 Engine\Programs\UnrealBuildTool\Log.txt 执行。</li></ol><blockquote><p>注意点：</p><ol><li>官方参数还指定了 SCCCommand，可能是因为 p4 默认的策略：文件未迁出时为只读。也可以不指定 SCCCommand 命令；</li><li>推荐用编出来的 exe 执行，如果用 IDE 附加参数启动，执行中也会修改 UnrealBuildTool 其中的文件；</li><li>推荐 rebuild 编完拷下其中较新的文件，以免出了问题还要重编；</li><li>找不到 log 看看官方给的其他几个地址，笔者源码版本 5.5 引擎为如上地址。</li></ol></blockquote><p>使用工具跑完以后，会有很多编译错误，一一修复即可。</p><p>UE 也提供了一系列的工具方法，可以方便修复，尤其针对容器包裸指针的情况：</p><blockquote><ol><li>ToRawPtr: 将 TObjectPtr<t> 转换为原始指针 T* 时使用；</li><li>MutableView: 将 TObjectPtr 或 TObjectPtr 容器传递给需要可变引用的函数入参时使用；</li><li>ObjectPtrDecay: 将 TObjectPtr 或包含 TObjectPtr 的容器类型转换为相应的常量原始指针类型时使用；</li><li>ObjectPtrWrap: 将原始指针或包含原始指针容器类型转换为相应的 TObjectPtr 类型时使用；</li><li>StaticCastPtr: TObjectPtr 的静态类型转换；</li><li>ConstCast: TObjectPtr 常量性转换；</li><li>Swap/Exchange: 在 TObjectPtr 与 原始指针直接交换值；</li></ol></blockquote><p>提交的 commit 信息如下，看起来是可用的（文档能提一嘴的话就更好了）：</p><div class=highlight><pre tabindex=0 style=background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none><code class=language-CPP data-lang=CPP><span style=display:flex><span>commit de8db5ff7665e5c3db77b0782793c35763007d55
+</span></span><span style=display:flex><span><span style=color:#900;font-weight:700>Author</span><span style=color:#1f2328>:</span> kirill zorin <span style=color:#0550ae>&lt;</span>kirill<span style=color:#1f2328>.</span>zorin<span style=color:#f6f8fa;background-color:#82071e>@</span>epicgames<span style=color:#1f2328>.</span>com<span style=color:#0550ae>&gt;</span>
+</span></span><span style=display:flex><span><span style=color:#900;font-weight:700>Date</span><span style=color:#1f2328>:</span> <span style=color:#0550ae>2023</span><span style=color:#0550ae>/</span><span style=color:#0550ae>5</span><span style=color:#0550ae>/</span><span style=color:#0550ae>16</span> <span style=color:#0550ae>22</span><span style=color:#0550ae>:</span><span style=color:#0550ae>52</span>
+</span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span>Converting ARO<span style=color:#0550ae>-</span>facing raw pointers to TObjectPtr ahead of raw pointer ARO API deprecation<span style=color:#1f2328>.</span>
+</span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span><span style=color:#57606a>#rb zousar.shaker
+</span></span></span><span style=display:flex><span><span style=color:#57606a>#rb markus.breyer
+</span></span></span><span style=display:flex><span><span style=color:#57606a>#rb robert.manuszewski
+</span></span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span><span style=color:#57606a>#preflight 646391406b1406b54ab15460
+</span></span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>[</span>CL <span style=color:#0550ae>25489627</span> by kirill zorin in ue5<span style=color:#0550ae>-</span>main branch<span style=color:#1f2328>]</span>
+</span></span></code></pre></div><p>替换完成后，在项目的 Project.target.cs 和 ProjectEditor.target.cs 添加：</p><div class=highlight><pre tabindex=0 style=background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none><code class=language-C# data-lang=C#><span style=display:flex><span>NativePointerMemberBehaviorOverride <span style=color:#1f2328>=</span> PointerMemberBehavior<span style=color:#1f2328>.</span>Disallow<span style=color:#1f2328>;</span>
+</span></span></code></pre></div><p>以启用 UBT 的报错。启用后，当出现 UPROPERTY 标记的裸指针时，编译会出现错误：</p><pre tabindex=0><code>11&gt;Fxxxxxxxxxxxx.h(31): Error  : Native pointer usage in member declaration detected [[[UObject*]]].  This is disallowed for the target/module, consider TObjectPtr as an alternative.
+</code></pre><p>然后，在项目的 DefaultEngine.ini 添加：</p><div class=highlight><pre tabindex=0 style=background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none><code class=language-ini data-lang=ini><span style=display:flex><span><span style=color:#cf222e>[ConsoleVariables]</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>gc.AllowIncrementalReachability</span><span style=color:#0550ae>=</span><span style=color:#0a3069>1 ;启用增量可达性分析</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>gc.AllowIncrementalGather</span><span style=color:#0550ae>=</span><span style=color:#0a3069>1 ;启用增量收集不可达对象</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>gc.IncrementalReachabilityTimeLimit</span><span style=color:#0550ae>=</span><span style=color:#0a3069>0.002 ;将软时间限制设置为2毫秒</span>
+</span></span></code></pre></div><p>即可启用增量垃圾回收。</p><h2 id=二原理跟踪>二、原理跟踪</h2><p>详细的 GC 流程不再分析，网上文章也比较多，本文里只简单跟踪一下新版本修改的地方及原理。</p><p>新版的核心流程，还是在 FRealtimeGC 类中的 PerformReachabilityAnalysis() 方法中：</p><div class=highlight><pre tabindex=0 style=background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none><code class=language-CPP data-lang=CPP><span style=display:flex><span>	<span style=color:#cf222e>void</span> <span style=color:#6639ba>PerformReachabilityAnalysis</span><span style=color:#1f2328>(</span>EObjectFlags KeepFlags<span style=color:#1f2328>,</span> <span style=color:#cf222e>const</span> EGCOptions Options<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>...</span>
+</span></span><span style=display:flex><span>		<span style=color:#cf222e>if</span> <span style=color:#1f2328>(</span><span style=color:#0550ae>!</span>GReachabilityState<span style=color:#1f2328>.</span>IsSuspended<span style=color:#1f2328>())</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>			StartReachabilityAnalysis<span style=color:#1f2328>(</span>KeepFlags<span style=color:#1f2328>,</span> Options<span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>...</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>			<span style=color:#cf222e>while</span> <span style=color:#1f2328>(</span><span style=color:#6639ba>true</span><span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>			<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>				PerformReachabilityAnalysisPass<span style=color:#1f2328>(</span>Options<span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>...</span>
+</span></span><span style=display:flex><span>				<span style=color:#cf222e>if</span> <span style=color:#1f2328>(</span>GReachabilityState<span style=color:#1f2328>.</span>IsSuspended<span style=color:#1f2328>())</span>
+</span></span><span style=display:flex><span>				<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>					<span style=color:#cf222e>if</span> <span style=color:#1f2328>(</span>EnumHasAnyFlags<span style=color:#1f2328>(</span>Options<span style=color:#1f2328>,</span> EGCOptions<span style=color:#0550ae>::</span>IncrementalReachability<span style=color:#1f2328>))</span>
+</span></span><span style=display:flex><span>					<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>						<span style=color:#cf222e>break</span><span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>					<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>				<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>			<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>...</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>}</span>
+</span></span></code></pre></div><p>这个方法中完成了垃圾回收的前两个阶段：</p><ol><li>StartReachabilityAnalysis -> 标记不可达阶段</li><li>PerformReachabilityAnalysisPass -> 可达性分析阶段</li></ol><p>清理回收阶段在外围的 PerformReachabilityAnalysisAndConditionallyPurgeGarbage 方法中，可自行查看。</p><h3 id=标记不可达-位翻转>标记不可达-位翻转</h3><p>先来看下标记不可达阶段：</p><div class=highlight><pre tabindex=0 style=background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none><code class=language-CPP data-lang=CPP><span style=display:flex><span>	<span style=color:#cf222e>void</span> <span style=color:#6639ba>StartReachabilityAnalysis</span><span style=color:#1f2328>(</span>EObjectFlags KeepFlags<span style=color:#1f2328>,</span> <span style=color:#cf222e>const</span> EGCOptions Options<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>...</span>
+</span></span><span style=display:flex><span>			MarkObjectsAsUnreachable<span style=color:#1f2328>(</span>KeepFlags<span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>...</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>}</span>
+</span></span></code></pre></div><p>转调了 MarkObjectsAsUnreachable 方法：</p><div class=highlight><pre tabindex=0 style=background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none><code class=language-CPP data-lang=CPP><span style=display:flex><span>	FORCENOINLINE <span style=color:#cf222e>void</span> <span style=color:#6639ba>MarkObjectsAsUnreachable</span><span style=color:#1f2328>(</span><span style=color:#cf222e>const</span> EObjectFlags KeepFlags<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>...</span>
+</span></span><span style=display:flex><span>		<span style=color:#57606a>// Don&#39;t swap the flags if we&#39;re re-entering this function to track garbage references
+</span></span></span><span style=display:flex><span>		<span style=color:#cf222e>if</span> <span style=color:#1f2328>(</span><span style=color:#cf222e>const</span> <span style=color:#cf222e>bool</span> bInitialMark <span style=color:#0550ae>=</span> <span style=color:#0550ae>!</span>Stats<span style=color:#1f2328>.</span>bFoundGarbageRef<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>			<span style=color:#57606a>// This marks all UObjects as MaybeUnreachable
+</span></span></span><span style=display:flex><span>			FGCFlags<span style=color:#0550ae>::</span>SwapReachableAndMaybeUnreachable<span style=color:#1f2328>();</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>...</span>
+</span></span><span style=display:flex><span>		<span style=color:#57606a>// Now make sure all clustered objects and root objects are marked as Reachable. 
+</span></span></span><span style=display:flex><span>		<span style=color:#57606a>// This could be considered as initial part of reachability analysis and could be made incremental.
+</span></span></span><span style=display:flex><span>		MarkClusteredObjectsAsReachable<span style=color:#1f2328>(</span>GatherOptions<span style=color:#1f2328>,</span> InitialObjects<span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span>		MarkRootObjectsAsReachable<span style=color:#1f2328>(</span>GatherOptions<span style=color:#1f2328>,</span> KeepFlags<span style=color:#1f2328>,</span> InitialObjects<span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>}</span>
+</span></span></code></pre></div><p>方法中完成了标记不可达阶段，那就只能是在这一新的方法 SwapReachableAndMaybeUnreachable 中完成的。</p><p>接下来看下 SwapReachableAndMaybeUnreachable 方法的实现：</p><div class=highlight><pre tabindex=0 style=background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none><code class=language-CPP data-lang=CPP><span style=display:flex><span>	FORCEINLINE <span style=color:#cf222e>static</span> <span style=color:#cf222e>void</span> <span style=color:#6639ba>SwapReachableAndMaybeUnreachable</span><span style=color:#1f2328>()</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>		<span style=color:#57606a>// It&#39;s important to lock the global UObjectArray so that the flag swap doesn&#39;t occur while a new object is being created
+</span></span></span><span style=display:flex><span>		<span style=color:#57606a>// as we set the GReachableObjectFlag on all newly created objects
+</span></span></span><span style=display:flex><span>		GUObjectArray<span style=color:#1f2328>.</span>LockInternalArray<span style=color:#1f2328>();</span>
+</span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span>		Swap<span style=color:#1f2328>(</span>ReachableObjectFlag<span style=color:#1f2328>,</span> MaybeUnreachableObjectFlag<span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>...</span>
+</span></span><span style=display:flex><span>		GUObjectArray<span style=color:#1f2328>.</span>UnlockInternalArray<span style=color:#1f2328>();</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>}</span>
+</span></span></code></pre></div><p>可以看到，方法中只是将两个 Flag 的值进行了交换，也就是说，将可达与可能不可达的解释语义翻转了，如此操作后，原始被标记有可达的对象，在新的解释下自然存在的就是不可达的标记，很巧妙的一个方案。</p><p>commit 信息中也提到，改造后 &ldquo;down from up to 20ms to &lt; 1ms&rdquo;，看下面的 MOAU （MarkObjectasUnreachable），平均消耗提升了 16 ms 左右：</p><div class=highlight><pre tabindex=0 style=background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none><code class=language-CPP data-lang=CPP><span style=display:flex><span>commit <span style=color:#0550ae>3f219e2</span>bdda1315c5d4c1fe761b0e4dcfe9e056d
+</span></span><span style=display:flex><span><span style=color:#900;font-weight:700>Author</span><span style=color:#1f2328>:</span> robert manuszewski <span style=color:#0550ae>&lt;</span>robert<span style=color:#1f2328>.</span>manuszewski<span style=color:#f6f8fa;background-color:#82071e>@</span>epicgames<span style=color:#1f2328>.</span>com<span style=color:#0550ae>&gt;</span>
+</span></span><span style=display:flex><span><span style=color:#900;font-weight:700>Date</span><span style=color:#1f2328>:</span> <span style=color:#0550ae>2024</span><span style=color:#0550ae>/</span><span style=color:#0550ae>1</span><span style=color:#0550ae>/</span><span style=color:#0550ae>15</span> <span style=color:#0550ae>16</span><span style=color:#0550ae>:</span><span style=color:#0550ae>22</span>
+</span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span>Fast MarkObjectsAsUnreachable<span style=color:#1f2328>.</span> Slightly faster on the client AND SIGNIFICANTLY FASTER on the server where everything runs single<span style=color:#0550ae>-</span>threaded <span style=color:#1f2328>(</span>down from up to <span style=color:#0550ae>20</span>ms to <span style=color:#0550ae>&lt;</span> <span style=color:#0550ae>1</span>ms so no need to make it incremental<span style=color:#1f2328>).</span>
+</span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span><span style=color:#0550ae>-</span> Introduced UE<span style=color:#0550ae>::</span>GC<span style=color:#0550ae>::</span>GReachableObjectFlag which makes flipping all objects from Reachable <span style=color:#0550ae>-&gt;</span> MaybeUnreachable a single Swap<span style=color:#1f2328>()</span> function call<span style=color:#1f2328>.</span>
+</span></span><span style=display:flex><span><span style=color:#0550ae>-</span> Roots and clustered objects are then marked back as Reachable <span style=color:#1f2328>(</span>instead of MaybeUnreachable<span style=color:#1f2328>)</span> but there<span style=color:#f6f8fa;background-color:#82071e>&#39;</span>s significantly fewer of these than all objects that previously needed to be marked as MaybeUnreachable<span style=color:#1f2328>.</span>
+</span></span><span style=display:flex><span><span style=color:#0550ae>-</span> ReachabilityAnalysis now clears MaybeUnreachable AND marks as Reachable <span style=color:#1f2328>(</span>no observable perf regression because of that<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span>TestClient ReplayRun results <span style=color:#1f2328>(</span>MOAU <span style=color:#0550ae>-</span> MarkObjectsAsUnreachable<span style=color:#1f2328>,</span> RA <span style=color:#0550ae>-</span> ReachabilityAnalysis<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span><span style=color:#900;font-weight:700>Before</span><span style=color:#1f2328>:</span>
+</span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span>Min MOAU <span style=color:#900;font-weight:700>Time</span><span style=color:#1f2328>:</span> <span style=color:#0550ae>0.367427</span>
+</span></span><span style=display:flex><span>Max MOAU <span style=color:#900;font-weight:700>Time</span><span style=color:#1f2328>:</span> <span style=color:#0550ae>1.21097</span>
+</span></span><span style=display:flex><span>Avg MOAU <span style=color:#900;font-weight:700>Time</span><span style=color:#1f2328>:</span> <span style=color:#0550ae>0.709261134146342</span>
+</span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span>Min RA <span style=color:#900;font-weight:700>Time</span><span style=color:#1f2328>:</span> <span style=color:#0550ae>3.46</span>
+</span></span><span style=display:flex><span>Max RA <span style=color:#900;font-weight:700>Time</span><span style=color:#1f2328>:</span> <span style=color:#0550ae>16.03</span>
+</span></span><span style=display:flex><span>Avg RA <span style=color:#900;font-weight:700>Time</span><span style=color:#1f2328>:</span> <span style=color:#0550ae>11.2565957446808</span>
+</span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span><span style=color:#900;font-weight:700>After</span><span style=color:#1f2328>:</span>
+</span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span>Min MOAU <span style=color:#900;font-weight:700>Time</span><span style=color:#1f2328>:</span> <span style=color:#0550ae>0.250281</span>
+</span></span><span style=display:flex><span>Max MOAU <span style=color:#900;font-weight:700>Time</span><span style=color:#1f2328>:</span> <span style=color:#0550ae>1.280585</span>
+</span></span><span style=display:flex><span>Avg MOAU <span style=color:#900;font-weight:700>Time</span><span style=color:#1f2328>:</span> <span style=color:#0550ae>0.692970346153846</span>
+</span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span>Min RA <span style=color:#900;font-weight:700>Time</span><span style=color:#1f2328>:</span> <span style=color:#0550ae>3.72</span>
+</span></span><span style=display:flex><span>Max RA <span style=color:#900;font-weight:700>Time</span><span style=color:#1f2328>:</span> <span style=color:#0550ae>13.97</span>
+</span></span><span style=display:flex><span>Avg RA <span style=color:#900;font-weight:700>Time</span><span style=color:#1f2328>:</span> <span style=color:#0550ae>11.0717777777778</span>
+</span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span><span style=color:#57606a>#rb Johan.Torp
+</span></span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>[</span>CL <span style=color:#0550ae>30615034</span> by robert manuszewski in ue5<span style=color:#0550ae>-</span>main branch<span style=color:#1f2328>]</span>
+</span></span></code></pre></div><p>但是，位翻转很明显有一个前提，就是所有的 UObject 在翻转以前，都应当具有可达标识，只有这样，才能保证语义翻转后，所有的 UObject 都具有可能不可达的标识。</p><p>为了确保这一问题，UE 在将 UObject 添加到全局数组时，会为其附加可达的 Flag：</p><div class=highlight><pre tabindex=0 style=background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none><code class=language-CPP data-lang=CPP><span style=display:flex><span><span style=color:#cf222e>void</span> FUObjectArray<span style=color:#0550ae>::</span>AllocateUObjectIndex<span style=color:#1f2328>(</span>UObjectBase<span style=color:#0550ae>*</span> Object<span style=color:#1f2328>,</span> EInternalObjectFlags InitialFlags<span style=color:#1f2328>,</span> int32 AlreadyAllocatedIndex<span style=color:#1f2328>,</span> int32 SerialNumber<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>...</span>
+</span></span><span style=display:flex><span>	<span style=color:#cf222e>if</span> <span style=color:#1f2328>(</span><span style=color:#0550ae>!</span><span style=color:#1f2328>(</span>IsOpenForDisregardForGC<span style=color:#1f2328>()</span> <span style=color:#0550ae>&amp;</span> GUObjectArray<span style=color:#1f2328>.</span>DisregardForGCEnabled<span style=color:#1f2328>()))</span> <span style=color:#57606a>//-V792
+</span></span></span><span style=display:flex><span>	<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>		<span style=color:#57606a>// It&#39;s safe to access FGCFlags::GetReachableFlagValue_ForGC() here because creating new objects is being performed 
+</span></span></span><span style=display:flex><span>		<span style=color:#57606a>// under the same UObjectArray lock as swapping reachability flags inside of GC, see FGCFlags::SwapReachableAndMaybeUnreachable()
+</span></span></span><span style=display:flex><span>		ObjectItem<span style=color:#0550ae>-&gt;</span>Flags <span style=color:#0550ae>|=</span> <span style=color:#1f2328>(</span>int32<span style=color:#1f2328>)</span>UE<span style=color:#0550ae>::</span>GC<span style=color:#0550ae>::</span>Private<span style=color:#0550ae>::</span>FGCFlags<span style=color:#0550ae>::</span>GetReachableFlagValue_ForGC<span style=color:#1f2328>();</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>...</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>}</span>
+</span></span></code></pre></div><p>因此也就可以使用位翻转来快速的完成标记不可达的过程了。</p><p>这里注意方法的最后还执行了：</p><div class=highlight><pre tabindex=0 style=background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none><code class=language-CPP data-lang=CPP><span style=display:flex><span>		<span style=color:#57606a>// Now make sure all clustered objects and root objects are marked as Reachable. 
+</span></span></span><span style=display:flex><span>		<span style=color:#57606a>// This could be considered as initial part of reachability analysis and could be made incremental.
+</span></span></span><span style=display:flex><span>		MarkClusteredObjectsAsReachable<span style=color:#1f2328>(</span>GatherOptions<span style=color:#1f2328>,</span> InitialObjects<span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span>		MarkRootObjectsAsReachable<span style=color:#1f2328>(</span>GatherOptions<span style=color:#1f2328>,</span> KeepFlags<span style=color:#1f2328>,</span> InitialObjects<span style=color:#1f2328>);</span>
+</span></span></code></pre></div><p>将簇对象与 Root 对象标记为了可达，完成了 RootObject 与传入 Flag Object 的标记与收集，存入 InitialObjects 以便作为后续的 RootSet 来处理。注释也提到了这里可以理解为可达性分析的初始部分。这也是为什么文末截帧首帧会多出一些消耗的原因。</p><h3 id=可达性分析-写屏障>可达性分析-写屏障</h3><p>在查看具体的代码前，先来考虑一个问题，为什么原来的可达性分析阶段无法采用增量的方案？</p><p>这里我们简单构造一个例子来分析下：</p><p><a href=/wp-content/uploads/2025/04/1743508874764.png><img src=/wp-content/uploads/2025/04/1743508874764.png alt></a></p><p>假设采用了增量可达性分析，在可达性分析期间，已经处理完了 UObject A 与 UObject B 及其引用链，此时保存上下文，然后外部发生了赋值 UObject D 到 A 的 a1，那么此时：因为 UObject A 已经处理完毕了，当从上下文中恢复继续执行时，并不会再处理到 D，那么很明显，D 就会被视为垃圾处理掉。</p><p>为了解决这一问题，其实只要在赋值等操作发生时，执行一些额外的处理即可（写屏障）。这也是为什么新版的增量垃圾回收依赖于 TObjectPtr 的原因。</p><p>UE 在 TObjectPtr 中的成员 FObjectPtr ObjectPtr 的构造、赋值，移动构造、赋值中，均会执行一个 ConditionallyMarkAsReachable 方法：</p><div class=highlight><pre tabindex=0 style=background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none><code class=language-CPP data-lang=CPP><span style=display:flex><span>	<span style=color:#cf222e>explicit</span> FORCEINLINE <span style=color:#6639ba>FObjectPtr</span><span style=color:#1f2328>(</span>UObject<span style=color:#0550ae>*</span> Object<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>		<span style=color:#0550ae>:</span> Handle<span style=color:#1f2328>(</span>UE<span style=color:#0550ae>::</span>CoreUObject<span style=color:#0550ae>::</span>Private<span style=color:#0550ae>::</span>MakeObjectHandle<span style=color:#1f2328>(</span>Object<span style=color:#1f2328>))</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span><span style=color:#57606a>#if UE_OBJECT_PTR_GC_BARRIER
+</span></span></span><span style=display:flex><span>		ConditionallyMarkAsReachable<span style=color:#1f2328>(</span>Object<span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span><span style=color:#57606a>#endif </span><span style=color:#57606a>// UE_OBJECT_PTR_GC_BARRIER
+</span></span></span><span style=display:flex><span>	<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span><span style=color:#57606a>#if UE_WITH_OBJECT_HANDLE_LATE_RESOLVE
+</span></span></span><span style=display:flex><span>	<span style=color:#cf222e>explicit</span> FORCEINLINE <span style=color:#6639ba>FObjectPtr</span><span style=color:#1f2328>(</span>FObjectHandle Handle<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>		<span style=color:#0550ae>:</span> Handle<span style=color:#1f2328>(</span>Handle<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span><span style=color:#57606a>#if UE_OBJECT_PTR_GC_BARRIER
+</span></span></span><span style=display:flex><span>		ConditionallyMarkAsReachable<span style=color:#1f2328>(</span><span style=color:#0550ae>*</span><span style=color:#cf222e>this</span><span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span><span style=color:#57606a>#endif </span><span style=color:#57606a>// UE_OBJECT_PTR_GC_BARRIER
+</span></span></span><span style=display:flex><span>	<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span><span style=color:#57606a>#endif
+</span></span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span><span style=color:#57606a>// TObjectPtr 的构造也会显式的调用 FObjectPtr 的相关方法，避免按位拷贝等导致的问题
+</span></span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span><span style=color:#57606a>#if UE_OBJECT_PTR_GC_BARRIER
+</span></span></span><span style=display:flex><span>	TObjectPtr<span style=color:#1f2328>(</span>TObjectPtr<span style=color:#0550ae>&lt;</span>T<span style=color:#0550ae>&gt;&amp;&amp;</span> Other<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>		<span style=color:#0550ae>:</span> ObjectPtr<span style=color:#1f2328>(</span>MoveTemp<span style=color:#1f2328>(</span>Other<span style=color:#1f2328>.</span>ObjectPtr<span style=color:#1f2328>))</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>	TObjectPtr<span style=color:#1f2328>(</span><span style=color:#cf222e>const</span> TObjectPtr<span style=color:#0550ae>&lt;</span>T<span style=color:#0550ae>&gt;&amp;</span> Other<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>		<span style=color:#0550ae>:</span> ObjectPtr<span style=color:#1f2328>(</span>Other<span style=color:#1f2328>.</span>ObjectPtr<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span><span style=color:#57606a>#else
+</span></span></span><span style=display:flex><span>	TObjectPtr<span style=color:#1f2328>(</span>TObjectPtr<span style=color:#0550ae>&lt;</span>T<span style=color:#0550ae>&gt;&amp;&amp;</span> Other<span style=color:#1f2328>)</span> <span style=color:#0550ae>=</span> <span style=color:#cf222e>default</span><span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>	TObjectPtr<span style=color:#1f2328>(</span><span style=color:#cf222e>const</span> TObjectPtr<span style=color:#0550ae>&lt;</span>T<span style=color:#0550ae>&gt;&amp;</span> Other<span style=color:#1f2328>)</span> <span style=color:#0550ae>=</span> <span style=color:#cf222e>default</span><span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span><span style=color:#57606a>#endif </span><span style=color:#57606a>// UE_OBJECT_PTR_GC_BARRIER
+</span></span></span></code></pre></div><p>这个方法最终会执行到 MarkObjectItemAsReachable 方法：</p><div class=highlight><pre tabindex=0 style=background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none><code class=language-CPP data-lang=CPP><span style=display:flex><span><span style=color:#cf222e>template</span> <span style=color:#0550ae>&lt;</span><span style=color:#cf222e>bool</span> bIsVerse<span style=color:#0550ae>&gt;</span>
+</span></span><span style=display:flex><span>FORCEINLINE <span style=color:#cf222e>static</span> <span style=color:#cf222e>void</span> MarkObjectItemAsReachable<span style=color:#1f2328>(</span>FUObjectItem<span style=color:#0550ae>*</span> ObjectItem<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>	<span style=color:#cf222e>using</span> <span style=color:#cf222e>namespace</span> UE<span style=color:#0550ae>::</span>GC<span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>	<span style=color:#cf222e>using</span> <span style=color:#cf222e>namespace</span> UE<span style=color:#0550ae>::</span>GC<span style=color:#0550ae>::</span>Private<span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span><span style=color:#57606a>#if WITH_VERSE_VM || defined(__INTELLISENSE__)
+</span></span></span><span style=display:flex><span>	<span style=color:#cf222e>if</span> <span style=color:#6639ba>constexpr</span> <span style=color:#1f2328>(</span>bIsVerse<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>		<span style=color:#57606a>// When verse VM is enabled, this method is also used to report that a UObject is being referenced inside of a VCell
+</span></span></span><span style=display:flex><span>		checkf<span style=color:#1f2328>(</span>GIsFrankenGCCollecting<span style=color:#1f2328>,</span> TEXT<span style=color:#1f2328>(</span><span style=color:#0a3069>&#34;%s is marked as MaybeUnreachable but Reachability Analysis is not in progress&#34;</span><span style=color:#1f2328>),</span> <span style=color:#0550ae>*</span><span style=color:#cf222e>static_cast</span><span style=color:#0550ae>&lt;</span>UObject<span style=color:#0550ae>*&gt;</span><span style=color:#1f2328>(</span>ObjectItem<span style=color:#0550ae>-&gt;</span>Object<span style=color:#1f2328>)</span><span style=color:#0550ae>-&gt;</span>GetFullName<span style=color:#1f2328>());</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>	<span style=color:#cf222e>else</span>
+</span></span><span style=display:flex><span><span style=color:#57606a>#endif
+</span></span></span><span style=display:flex><span>	<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>		checkf<span style=color:#1f2328>(</span>GIsIncrementalReachabilityPending<span style=color:#1f2328>,</span> TEXT<span style=color:#1f2328>(</span><span style=color:#0a3069>&#34;%s is marked as MaybeUnreachable but Incremental Reachability Analysis is not in progress&#34;</span><span style=color:#1f2328>),</span> <span style=color:#0550ae>*</span><span style=color:#cf222e>static_cast</span><span style=color:#0550ae>&lt;</span>UObject<span style=color:#0550ae>*&gt;</span><span style=color:#1f2328>(</span>ObjectItem<span style=color:#0550ae>-&gt;</span>Object<span style=color:#1f2328>)</span><span style=color:#0550ae>-&gt;</span>GetFullName<span style=color:#1f2328>());</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>	<span style=color:#cf222e>if</span> <span style=color:#1f2328>(</span>FGCFlags<span style=color:#0550ae>::</span>MarkAsReachableInterlocked_ForGC<span style=color:#1f2328>(</span>ObjectItem<span style=color:#1f2328>))</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>		<span style=color:#cf222e>if</span> <span style=color:#1f2328>(</span>ObjectItem<span style=color:#0550ae>-&gt;</span>GetOwnerIndex<span style=color:#1f2328>()</span> <span style=color:#0550ae>&gt;=</span> <span style=color:#0550ae>0</span><span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>			<span style=color:#57606a>// This object became reachable so add it to a list of new objects to process in the next iteration of incremental GC because
+</span></span></span><span style=display:flex><span>			<span style=color:#57606a>// we need to mark objects it&#39;s referencing as reachable too
+</span></span></span><span style=display:flex><span>			GReachableObjects<span style=color:#1f2328>.</span>Push<span style=color:#1f2328>(</span><span style=color:#cf222e>static_cast</span><span style=color:#0550ae>&lt;</span>UObject<span style=color:#0550ae>*&gt;</span><span style=color:#1f2328>(</span>ObjectItem<span style=color:#0550ae>-&gt;</span>Object<span style=color:#1f2328>));</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>		<span style=color:#cf222e>else</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>			GReachableClusters<span style=color:#1f2328>.</span>Push<span style=color:#1f2328>(</span>ObjectItem<span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>}</span>
+</span></span></code></pre></div><p>可以看到，方法中主要执行了两个操作：</p><ol><li>标记可达</li><li>将对象添加到 GReachableObjects 数组中</li></ol><p>这里的 GReachableObjects 数组，最终也会被组合到 InitialObjects 中来完成可达性分析的过程：</p><div class=highlight><pre tabindex=0 style=background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none><code class=language-CPP data-lang=CPP><span style=display:flex><span>	<span style=color:#cf222e>void</span> <span style=color:#6639ba>PerformReachabilityAnalysisPass</span><span style=color:#1f2328>(</span><span style=color:#cf222e>const</span> EGCOptions Options<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>...</span>
+</span></span><span style=display:flex><span>		<span style=color:#cf222e>if</span> <span style=color:#1f2328>(</span><span style=color:#0550ae>!</span>Private<span style=color:#0550ae>::</span>GReachableObjects<span style=color:#1f2328>.</span>IsEmpty<span style=color:#1f2328>())</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>			<span style=color:#57606a>// Add objects marked with the GC barrier to the inital set of objects for the next iteration of incremental reachability
+</span></span></span><span style=display:flex><span>			Private<span style=color:#0550ae>::</span>GReachableObjects<span style=color:#1f2328>.</span>PopAllAndEmpty<span style=color:#1f2328>(</span>InitialObjects<span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span>			GGCStats<span style=color:#1f2328>.</span>NumBarrierObjects <span style=color:#0550ae>+=</span> InitialObjects<span style=color:#1f2328>.</span>Num<span style=color:#1f2328>();</span>
+</span></span><span style=display:flex><span>			UE_LOG<span style=color:#1f2328>(</span>LogGarbage<span style=color:#1f2328>,</span> Verbose<span style=color:#1f2328>,</span> TEXT<span style=color:#1f2328>(</span><span style=color:#0a3069>&#34;Adding %d object(s) marker by GC barrier to the list of objects to process&#34;</span><span style=color:#1f2328>),</span> InitialObjects<span style=color:#1f2328>.</span>Num<span style=color:#1f2328>());</span>
+</span></span><span style=display:flex><span>			ConditionallyAddBarrierReferencesToHistory<span style=color:#1f2328>(</span><span style=color:#0550ae>*</span>Context<span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>		<span style=color:#cf222e>else</span> <span style=color:#cf222e>if</span> <span style=color:#1f2328>(</span>GReachabilityState<span style=color:#1f2328>.</span>GetNumIterations<span style=color:#1f2328>()</span> <span style=color:#0550ae>==</span> <span style=color:#0550ae>0</span> <span style=color:#0550ae>||</span> <span style=color:#1f2328>(</span>Stats<span style=color:#1f2328>.</span>bFoundGarbageRef <span style=color:#0550ae>&amp;&amp;</span> <span style=color:#0550ae>!</span>GReachabilityState<span style=color:#1f2328>.</span>IsSuspended<span style=color:#1f2328>()))</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>			Context<span style=color:#0550ae>-&gt;</span>InitialNativeReferences <span style=color:#0550ae>=</span> GetInitialReferences<span style=color:#1f2328>(</span>Options<span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span>		<span style=color:#cf222e>if</span> <span style=color:#1f2328>(</span><span style=color:#0550ae>!</span>Private<span style=color:#0550ae>::</span>GReachableClusters<span style=color:#1f2328>.</span>IsEmpty<span style=color:#1f2328>())</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>			<span style=color:#57606a>// Process cluster roots that were marked as reachable by the GC barrier
+</span></span></span><span style=display:flex><span>			TArray<span style=color:#0550ae>&lt;</span>FUObjectItem<span style=color:#0550ae>*&gt;</span> KeepClusterRefs<span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>			Private<span style=color:#0550ae>::</span>GReachableClusters<span style=color:#1f2328>.</span>PopAllAndEmpty<span style=color:#1f2328>(</span>KeepClusterRefs<span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span>			<span style=color:#cf222e>for</span> <span style=color:#1f2328>(</span>FUObjectItem<span style=color:#0550ae>*</span> <span style=color:#900;font-weight:700>ObjectItem</span> <span style=color:#1f2328>:</span> KeepClusterRefs<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>			<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>				<span style=color:#57606a>// Mark referenced clusters and mutable objects as reachable
+</span></span></span><span style=display:flex><span>				MarkReferencedClustersAsReachable<span style=color:#0550ae>&lt;</span>EGCOptions<span style=color:#0550ae>::</span>None<span style=color:#0550ae>&gt;</span><span style=color:#1f2328>(</span>ObjectItem<span style=color:#0550ae>-&gt;</span>GetClusterIndex<span style=color:#1f2328>(),</span> InitialObjects<span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span>			<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>...</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>}</span>
+</span></span></code></pre></div><p>可以看到，执行了 Private::GReachableObjects.PopAllAndEmpty(InitialObjects)，将 GReachableObjects 拷贝到了 InitialObjects 中：</p><div class=highlight><pre tabindex=0 style=background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none><code class=language-CPP data-lang=CPP><span style=display:flex><span>	<span style=color:#57606a>/**
+</span></span></span><span style=display:flex><span><span style=color:#57606a>	* Moves all items to the provided array and empties the list
+</span></span></span><span style=display:flex><span><span style=color:#57606a>	**/</span>
+</span></span><span style=display:flex><span>	FORCEINLINE <span style=color:#cf222e>void</span> <span style=color:#6639ba>PopAllAndEmpty</span><span style=color:#1f2328>(</span>TArray<span style=color:#0550ae>&lt;</span>T<span style=color:#0550ae>&gt;&amp;</span> OutArray<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>		Lock<span style=color:#1f2328>.</span>Lock<span style=color:#1f2328>();</span>
+</span></span><span style=display:flex><span>		FChunk<span style=color:#0550ae>*</span> Current <span style=color:#0550ae>=</span> Head<span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>		Head <span style=color:#0550ae>=</span> <span style=color:#cf222e>nullptr</span><span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>		Lock<span style=color:#1f2328>.</span>Unlock<span style=color:#1f2328>();</span>
+</span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span>		<span style=color:#cf222e>for</span> <span style=color:#1f2328>(</span>FChunk<span style=color:#0550ae>*</span> Chunk <span style=color:#0550ae>=</span> Current<span style=color:#1f2328>;</span> Chunk<span style=color:#1f2328>;</span> Chunk <span style=color:#0550ae>=</span> Chunk<span style=color:#0550ae>-&gt;</span>Next<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>			OutArray<span style=color:#1f2328>.</span>Append<span style=color:#1f2328>(</span>Chunk<span style=color:#0550ae>-&gt;</span>Items<span style=color:#1f2328>,</span> Chunk<span style=color:#0550ae>-&gt;</span>NumItems<span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>		DeleteChunks<span style=color:#1f2328>(</span>Current<span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>}</span>
+</span></span></code></pre></div><p>那么基于如上逻辑，我们再来查看刚刚的例子，当在增量可达性分析进行中，发生 A->a1 = D 时，状态就变为了：</p><p><a href=/wp-content/uploads/2025/04/1743511465937.png><img src=/wp-content/uploads/2025/04/1743511465937.png alt></a></p><p>此时，D 由于 TObjectPtr 的写屏障，会被 MarkReachable，并且添加到 InitialObjects 中，作为后续需要处理的 Root Object 来处理，因而也就不会被错误的清理掉。</p><p>理解了原理，就能感觉到虽然新版的垃圾回收完全变成了增量，但 GC 部分的改动并不算太大，只是额外添加了一个 FReachabilityAnalysisState GReachabilityState 来完成上下文保存与恢复，当发现 GReachabilityState.IsSuspended() 时，恢复上一帧保存的上下文，并将由于写屏障产生的额外 Objects 添加到待处理的数组中，处理超时后，保存上下文留待下帧处理，其它与之前的 GC 流程基本一致，整体逻辑也不算复杂。</p><h2 id=三总结>三、总结</h2><p>附一张结果图：</p><p>这里找了一个 UObject 总数量差不多的位置，都是 35 万左右，可以明显的看到，增量可达性分析（橙色）的部分被分帧处理，整体而言体验肯定舒适了很多：</p><p><a href=/wp-content/uploads/2025/04/1743158811981.png><img src=/wp-content/uploads/2025/04/1743158811981.png alt></a></p><p>启用 TObjectPtr 后，其实还有一点需要考虑，那就是指针的操作性能，无疑是产生了一些额外的损耗，不过这一损耗应该也不会那么敏感，除非单帧存在极高频的指针赋值等操作。</p><hr><p>注：在 5.5.0 之前的引擎中，Engine\Source\Programs\UnrealBuildTool\System\ConfigCache.cs 中对附加配置处理时，调用了 append 方法来附加参数：</p><div class=highlight><pre tabindex=0 style=background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none><code class=language-CPP data-lang=CPP><span style=display:flex><span><span style=color:#cf222e>public</span> <span style=color:#cf222e>static</span> ConfigHierarchy <span style=color:#6639ba>ReadHierarchy</span><span style=color:#1f2328>(</span>ConfigHierarchyType Type<span style=color:#1f2328>,</span> DirectoryReference<span style=color:#0550ae>?</span> ProjectDir<span style=color:#1f2328>,</span> UnrealTargetPlatform Platform<span style=color:#1f2328>,</span> string CustomConfig <span style=color:#0550ae>=</span> <span style=color:#0a3069>&#34;&#34;</span><span style=color:#1f2328>,</span> string<span style=color:#1f2328>[]</span><span style=color:#0550ae>?</span> CustomArgs <span style=color:#0550ae>=</span> null<span style=color:#1f2328>,</span> DirectoryReference<span style=color:#0550ae>?</span> HotfixDir <span style=color:#0550ae>=</span> null<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>    CommandLineArguments CombinedArgs <span style=color:#0550ae>=</span> <span style=color:#cf222e>new</span> CommandLineArguments<span style=color:#1f2328>(</span>Environment<span style=color:#1f2328>.</span>GetCommandLineArgs<span style=color:#1f2328>());</span>
+</span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span>    <span style=color:#cf222e>if</span> <span style=color:#1f2328>(</span>CustomArgs <span style=color:#0550ae>!=</span> null<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>    <span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>       foreach <span style=color:#1f2328>(</span>string CustomArg in CustomArgs<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>       <span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>          <span style=color:#cf222e>if</span> <span style=color:#1f2328>(</span>CustomArg<span style=color:#1f2328>.</span>StartsWith<span style=color:#1f2328>(</span><span style=color:#0a3069>&#34;-&#34;</span><span style=color:#1f2328>,</span> StringComparison<span style=color:#1f2328>.</span>InvariantCultureIgnoreCase<span style=color:#1f2328>))</span>
+</span></span><span style=display:flex><span>          <span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>             CombinedArgs<span style=color:#1f2328>.</span>Append<span style=color:#1f2328>(</span>CustomArg<span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span>          <span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>          <span style=color:#cf222e>else</span>
+</span></span><span style=display:flex><span>          <span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>             CombinedArgs<span style=color:#1f2328>.</span>Append<span style=color:#1f2328>(</span><span style=color:#0a3069>&#34;-&#34;</span> <span style=color:#0550ae>+</span> CustomArg<span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span>          <span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>       <span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>    <span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span>    <span style=color:#cf222e>return</span> ReadHierarchy<span style=color:#1f2328>(</span>Type<span style=color:#1f2328>,</span> ProjectDir<span style=color:#1f2328>,</span> Platform<span style=color:#1f2328>,</span> CustomConfig<span style=color:#1f2328>,</span> CombinedArgs<span style=color:#1f2328>,</span> HotfixDir<span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>}</span>
+</span></span></code></pre></div><p>Append 方法中，创建了一个新的实例并返回，而未修改原实例，这里外部的调用并未使用返回值，也就是说附加的命令行参数，其实都被丢弃掉了，所以也就导致了 Game 里的 ini 和 target.cs 中的配置均不生效。</p><div class=highlight><pre tabindex=0 style=background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none><code class=language-cpp data-lang=cpp><span style=display:flex><span><span style=color:#cf222e>public</span> CommandLineArguments <span style=color:#6639ba>Append</span><span style=color:#1f2328>(</span>IEnumerable<span style=color:#0550ae>&lt;</span>string<span style=color:#0550ae>&gt;</span> appendArguments<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>    CommandLineArguments newArguments <span style=color:#0550ae>=</span> <span style=color:#cf222e>new</span> CommandLineArguments<span style=color:#1f2328>(</span>Enumerable<span style=color:#1f2328>.</span>Concat<span style=color:#1f2328>(</span>_arguments<span style=color:#1f2328>,</span> appendArguments<span style=color:#1f2328>).</span>ToArray<span style=color:#1f2328>());</span>
+</span></span><span style=display:flex><span>    <span style=color:#cf222e>for</span><span style=color:#1f2328>(</span><span style=color:#cf222e>int</span> idx <span style=color:#0550ae>=</span> <span style=color:#0550ae>0</span><span style=color:#1f2328>;</span> idx <span style=color:#0550ae>&lt;</span> _arguments<span style=color:#1f2328>.</span>Length<span style=color:#1f2328>;</span> idx<span style=color:#0550ae>++</span><span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>    <span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>       <span style=color:#cf222e>if</span><span style=color:#1f2328>(</span>HasBeenUsed<span style=color:#1f2328>(</span>idx<span style=color:#1f2328>))</span>
+</span></span><span style=display:flex><span>       <span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>          newArguments<span style=color:#1f2328>.</span>MarkAsUsed<span style=color:#1f2328>(</span>idx<span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span>       <span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>    <span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>    <span style=color:#cf222e>return</span> newArguments<span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>}</span>
+</span></span></code></pre></div><p>所以 5.5.0 之前的引擎只能在 Engine\Programs\UnrealHeaderTool\Config\DefaultEngine.ini 即 UHT 的配置文件中限制使用原始指针。</p></div><ul class="terms tag-list" aria-label=标签><li><a href=/tag/gc/>#GC</a></li><li><a href=/tag/incremental-garbage-collection/>#Incremental Garbage Collection</a></li><li><a href=/tag/ue5/>#UE5</a></li><li><a href=/tag/%E5%A2%9E%E9%87%8F%E5%9E%83%E5%9C%BE%E5%9B%9E%E6%94%B6%EF%BC%8C%E5%9E%83%E5%9C%BE%E5%9B%9E%E6%94%B6/>#增量垃圾回收，垃圾回收</a></li></ul><section class=comments aria-labelledby=comment-title id=comments><h2 id=comment-title>历史评论 <small>3</small></h2><ol><li id=comment-3081><strong>304463400</strong>
+<time datetime=2025-06-28T22:38:24+08:00>2025-06-28 22:38</time><p>有个疑问，如果在第一次分析之后某个逻辑执行了E->p=D（注：E和D都没有被其它对象引用，并且都还没有被分析），D会被加到GReachableObjects，那么这次GC在清理阶段会将D清除，但D确留下来成了漏网之鱼？</p></li><li id=comment-3082><strong>304463400</strong>
+<time datetime=2025-06-30T10:05:47+08:00>2025-06-30 10:05</time>
+<a class=reply-to href=#comment-3081>查看被回复的评论</a><p>有一句话写错了，应该是“那么这次GC在清理阶段会将E清除，但D留下来成了漏网之鱼？”</p></li><li id=comment-3097><strong>Santa Wang</strong>
+<time datetime=2025-07-23T17:41:11+08:00>2025-07-23 17:41</time>
+<a class=reply-to href=#comment-3082>查看被回复的评论</a><p>嗯是这样的，但是只是被延迟回收，漏网之鱼也只是说针对这一次的 GC 罢了。下次就被干掉了</p></li></ol></section></article></main><footer class=foot><a href=/>五里雾</a></footer></body></html>

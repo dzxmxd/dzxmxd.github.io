@@ -1,0 +1,650 @@
+<!doctype html><html lang=zh-CN><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>UE5 智能指针剖析 · 五里雾</title><meta name=description content="如堕五里雾，一个爱设计的程序员。"><link rel=canonical href=https://dzxmxd.github.io/ue5-smart-pointer/><link rel=stylesheet href=/css/blog.css><link rel=alternate type=application/rss+xml title=五里雾 href=https://dzxmxd.github.io/index.xml></head><body><a class=skip href=#main>跳到正文</a><header class=masthead><a class=wordmark href=/>五里雾</a><nav aria-label=主导航><a href=/>文章</a>
+<a href=/tileline/>时间线</a>
+<a href=/index.xml>RSS</a></nav></header><main id=main><article class=article><header class=intro><time datetime=2023-05-02>2023 年 05 月 02 日</time><h1>UE5 智能指针剖析</h1><ul class=terms><li><a href=/ue5/editor/>Editor</a></li><li><a href=/ue5/>UE5</a></li></ul></header><div class=prose><h1 id=ue5-智能指针>UE5 智能指针</h1><p>笔者版本：5.1.1</p><blockquote><p>UE 中提供了诸多的智能指针，其中包括类似于 C++ 的一些智能指针，以及专用于 U 类的 Object 相关的智能指针，这些智能指针，在平时的开发中会经常遇到，了解其实现，才能更好的去使用，做好资源、内存及对象的管理（当然也防止崩溃==v==），因此考虑研究下其内部实现，总结学习过程于此。</p></blockquote><p>UE 里的智能指针较多，慢慢总结至此。</p><h2 id=tsharedptr>TSharedPtr</h2><div class=highlight><pre tabindex=0 style=background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none><code class=language-CPP data-lang=CPP><span style=display:flex><span>ObjectType<span style=color:#0550ae>*</span> Object<span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>SharedPointerInternals<span style=color:#0550ae>::</span>FSharedReferencer<span style=color:#0550ae>&lt;</span> Mode <span style=color:#0550ae>&gt;</span> SharedReferenceCount<span style=color:#1f2328>;</span>
+</span></span></code></pre></div><p>存在两个成员变量，Object 为原始指针，WeakReferenceCount 即为管理引用计数的对象，</p><p>我们先来看下这个 SharedReferenceCount 对象，其内持有了一 TReferenceControllerBase<mode>* ReferenceController 类型的变量指针，</p><p>因此 TSharedPtr 在 64 位操作系统下应当 占 16 字节（一个指针，一个内部只有一个指针的对象），实测确实如此：</p><p><a href=/wp-content/uploads/2023/05/Snipaste_2023-08-11_14-35-14.png><img src=/wp-content/uploads/2023/05/Snipaste_2023-08-11_14-35-14.png alt></a></p><p>TReferenceControllerBase 中存在真正的两个引用计数</p><div class=highlight><pre tabindex=0 style=background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none><code class=language-CPP data-lang=CPP><span style=display:flex><span>RefCountType SharedReferenceCount<span style=color:#1f2328>{</span><span style=color:#0550ae>1</span><span style=color:#1f2328>};</span>
+</span></span><span style=display:flex><span>RefCountType WeakReferenceCount<span style=color:#1f2328>{</span><span style=color:#0550ae>1</span><span style=color:#1f2328>};</span>
+</span></span></code></pre></div><p>两值默认的计数均为 1，内部提供了引用计数的一些操作方法，也有一些 Weak 相关的方法，后续再探讨</p><div class=highlight><pre tabindex=0 style=background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none><code class=language-CPP data-lang=CPP><span style=display:flex><span>		FORCEINLINE <span style=color:#cf222e>void</span> <span style=color:#6639ba>AddSharedReference</span><span style=color:#1f2328>()</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>			<span style=color:#cf222e>if</span> <span style=color:#cf222e>constexpr</span> <span style=color:#1f2328>(</span>Mode <span style=color:#0550ae>==</span> ESPMode<span style=color:#0550ae>::</span>ThreadSafe<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>			<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>				<span style=color:#57606a>// Incrementing a reference count with relaxed ordering is always safe because no other action is taken
+</span></span></span><span style=display:flex><span>				<span style=color:#57606a>// in response to the increment, so there&#39;s nothing to order with.
+</span></span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span><span style=color:#57606a>#if defined(_MSC_VER) &amp;&amp; (defined(_M_X64) || defined(_M_IX86))
+</span></span></span><span style=display:flex><span>				<span style=color:#57606a>// We do a regular SC increment here because it maps to an _InterlockedIncrement (lock inc).
+</span></span></span><span style=display:flex><span>				<span style=color:#57606a>// The codegen for a relaxed fetch_add is actually much worse under MSVC (lock xadd).
+</span></span></span><span style=display:flex><span>				<span style=color:#0550ae>++</span>SharedReferenceCount<span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span><span style=color:#57606a>#else
+</span></span></span><span style=display:flex><span>				SharedReferenceCount<span style=color:#1f2328>.</span>fetch_add<span style=color:#1f2328>(</span><span style=color:#0550ae>1</span><span style=color:#1f2328>,</span> std<span style=color:#0550ae>::</span>memory_order_relaxed<span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span><span style=color:#57606a>#endif
+</span></span></span><span style=display:flex><span>			<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>			<span style=color:#cf222e>else</span>
+</span></span><span style=display:flex><span>			<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>				<span style=color:#0550ae>++</span>SharedReferenceCount<span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>			<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>}</span>
+</span></span></code></pre></div><p>可以通过 AddSharedReference 来增加引用计数，</p><div class=highlight><pre tabindex=0 style=background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none><code class=language-CPP data-lang=CPP><span style=display:flex><span>		FORCEINLINE <span style=color:#cf222e>void</span> <span style=color:#6639ba>ReleaseSharedReference</span><span style=color:#1f2328>()</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>			<span style=color:#cf222e>if</span> <span style=color:#cf222e>constexpr</span> <span style=color:#1f2328>(</span>Mode <span style=color:#0550ae>==</span> ESPMode<span style=color:#0550ae>::</span>ThreadSafe<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>			<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>				<span style=color:#57606a>// std::memory_order_acq_rel is used here so that, if we do end up executing the destructor, it&#39;s not possible
+</span></span></span><span style=display:flex><span>				<span style=color:#57606a>// for side effects from executing the destructor end up being visible before we&#39;ve determined that the shared
+</span></span></span><span style=display:flex><span>				<span style=color:#57606a>// reference count is actually zero.
+</span></span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span>				int32 OldSharedCount <span style=color:#0550ae>=</span> SharedReferenceCount<span style=color:#1f2328>.</span>fetch_sub<span style=color:#1f2328>(</span><span style=color:#0550ae>1</span><span style=color:#1f2328>,</span> std<span style=color:#0550ae>::</span>memory_order_acq_rel<span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span>				checkSlow<span style=color:#1f2328>(</span>OldSharedCount <span style=color:#0550ae>&gt;</span> <span style=color:#0550ae>0</span><span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span>				<span style=color:#cf222e>if</span> <span style=color:#1f2328>(</span>OldSharedCount <span style=color:#0550ae>==</span> <span style=color:#0550ae>1</span><span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>				<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>					<span style=color:#57606a>// Last shared reference was released!  Destroy the referenced object.
+</span></span></span><span style=display:flex><span>					DestroyObject<span style=color:#1f2328>();</span>
+</span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span>					<span style=color:#57606a>// No more shared referencers, so decrement the weak reference count by one.  When the weak
+</span></span></span><span style=display:flex><span>					<span style=color:#57606a>// reference count reaches zero, this object will be deleted.
+</span></span></span><span style=display:flex><span>					ReleaseWeakReference<span style=color:#1f2328>();</span>
+</span></span><span style=display:flex><span>				<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>			<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>			<span style=color:#cf222e>else</span>
+</span></span><span style=display:flex><span>			<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>				checkSlow<span style=color:#1f2328>(</span> SharedReferenceCount <span style=color:#0550ae>&gt;</span> <span style=color:#0550ae>0</span> <span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span>				<span style=color:#cf222e>if</span><span style=color:#1f2328>(</span> <span style=color:#0550ae>--</span>SharedReferenceCount <span style=color:#0550ae>==</span> <span style=color:#0550ae>0</span> <span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>				<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>					<span style=color:#57606a>// Last shared reference was released!  Destroy the referenced object.
+</span></span></span><span style=display:flex><span>					DestroyObject<span style=color:#1f2328>();</span>
+</span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span>					<span style=color:#57606a>// No more shared referencers, so decrement the weak reference count by one.  When the weak
+</span></span></span><span style=display:flex><span>					<span style=color:#57606a>// reference count reaches zero, this object will be deleted.
+</span></span></span><span style=display:flex><span>					ReleaseWeakReference<span style=color:#1f2328>();</span>
+</span></span><span style=display:flex><span>				<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>			<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>}</span>
+</span></span></code></pre></div><p>ReleaseSharedReference 这里可以用于引用计数自减，当不存在引用时，再清理对象并释放 WeakPtr。</p><p>引用计数的增加的使用共有两处，均在 FSharedReferencer 类中，
+一是拷贝构造：</p><div class=highlight><pre tabindex=0 style=background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none><code class=language-CPP data-lang=CPP><span style=display:flex><span>		FORCEINLINE <span style=color:#6639ba>FSharedReferencer</span><span style=color:#1f2328>(</span> FSharedReferencer <span style=color:#cf222e>const</span><span style=color:#0550ae>&amp;</span> InSharedReference <span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>			<span style=color:#0550ae>:</span> ReferenceController<span style=color:#1f2328>(</span> InSharedReference<span style=color:#1f2328>.</span>ReferenceController <span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>			<span style=color:#57606a>// If the incoming reference had an object associated with it, then go ahead and increment the
+</span></span></span><span style=display:flex><span>			<span style=color:#57606a>// shared reference count
+</span></span></span><span style=display:flex><span>			<span style=color:#cf222e>if</span><span style=color:#1f2328>(</span> ReferenceController <span style=color:#0550ae>!=</span> <span style=color:#cf222e>nullptr</span> <span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>			<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>				ReferenceController<span style=color:#0550ae>-&gt;</span>AddSharedReference<span style=color:#1f2328>();</span>
+</span></span><span style=display:flex><span>			<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>}</span>
+</span></span></code></pre></div><p>二是赋值：</p><div class=highlight><pre tabindex=0 style=background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none><code class=language-CPP data-lang=CPP><span style=display:flex><span>		<span style=color:#cf222e>inline</span> FSharedReferencer<span style=color:#0550ae>&amp;</span> <span style=color:#cf222e>operator</span><span style=color:#0550ae>=</span><span style=color:#1f2328>(</span> FSharedReferencer <span style=color:#cf222e>const</span><span style=color:#0550ae>&amp;</span> InSharedReference <span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>			<span style=color:#57606a>// Make sure we&#39;re not be reassigned to ourself!
+</span></span></span><span style=display:flex><span>			<span style=color:#cf222e>auto</span> NewReferenceController <span style=color:#0550ae>=</span> InSharedReference<span style=color:#1f2328>.</span>ReferenceController<span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>			<span style=color:#cf222e>if</span><span style=color:#1f2328>(</span> NewReferenceController <span style=color:#0550ae>!=</span> ReferenceController <span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>			<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>				<span style=color:#57606a>// First, add a shared reference to the new object
+</span></span></span><span style=display:flex><span>				<span style=color:#cf222e>if</span><span style=color:#1f2328>(</span> NewReferenceController <span style=color:#0550ae>!=</span> <span style=color:#cf222e>nullptr</span> <span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>				<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>					NewReferenceController<span style=color:#0550ae>-&gt;</span>AddSharedReference<span style=color:#1f2328>();</span>
+</span></span><span style=display:flex><span>				<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span>				<span style=color:#57606a>// Release shared reference to the old object
+</span></span></span><span style=display:flex><span>				<span style=color:#cf222e>if</span><span style=color:#1f2328>(</span> ReferenceController <span style=color:#0550ae>!=</span> <span style=color:#cf222e>nullptr</span> <span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>				<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>					ReferenceController<span style=color:#0550ae>-&gt;</span>ReleaseSharedReference<span style=color:#1f2328>();</span>
+</span></span><span style=display:flex><span>				<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span>				<span style=color:#57606a>// Assume ownership of the assigned reference counter
+</span></span></span><span style=display:flex><span>				ReferenceController <span style=color:#0550ae>=</span> NewReferenceController<span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>			<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span>			<span style=color:#cf222e>return</span> <span style=color:#0550ae>*</span><span style=color:#cf222e>this</span><span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>}</span>
+</span></span></code></pre></div><p>通过这两处在我们构建 TSharedPtr 初始化成员变量 SharedReferenceCount 时即可控制引用计数自增。</p><p>引用计数的自减则存在三处，
+一是析构时：</p><div class=highlight><pre tabindex=0 style=background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none><code class=language-CPP data-lang=CPP><span style=display:flex><span>		FORCEINLINE <span style=color:#0550ae>~</span>FSharedReferencer<span style=color:#1f2328>()</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>			<span style=color:#cf222e>if</span><span style=color:#1f2328>(</span> ReferenceController <span style=color:#0550ae>!=</span> <span style=color:#cf222e>nullptr</span> <span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>			<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>				<span style=color:#57606a>// Tell the reference counter object that we&#39;re no longer referencing the object with
+</span></span></span><span style=display:flex><span>				<span style=color:#57606a>// this shared pointer
+</span></span></span><span style=display:flex><span>				ReferenceController<span style=color:#0550ae>-&gt;</span>ReleaseSharedReference<span style=color:#1f2328>();</span>
+</span></span><span style=display:flex><span>			<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>}</span>
+</span></span></code></pre></div><p>这里的 ReleaseSharedReference 会先自减，在引用计数归零时触发 Release 操作，销毁 Object 并释放 WeakReference ，因此如此命名。</p><p>第二种计数自减是在赋值时：</p><div class=highlight><pre tabindex=0 style=background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none><code class=language-CPP data-lang=CPP><span style=display:flex><span>		<span style=color:#cf222e>inline</span> FSharedReferencer<span style=color:#0550ae>&amp;</span> <span style=color:#cf222e>operator</span><span style=color:#0550ae>=</span><span style=color:#1f2328>(</span> FSharedReferencer <span style=color:#cf222e>const</span><span style=color:#0550ae>&amp;</span> InSharedReference <span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>			<span style=color:#57606a>// Make sure we&#39;re not be reassigned to ourself!
+</span></span></span><span style=display:flex><span>			<span style=color:#cf222e>auto</span> NewReferenceController <span style=color:#0550ae>=</span> InSharedReference<span style=color:#1f2328>.</span>ReferenceController<span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>			<span style=color:#cf222e>if</span><span style=color:#1f2328>(</span> NewReferenceController <span style=color:#0550ae>!=</span> ReferenceController <span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>			<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>				<span style=color:#57606a>// First, add a shared reference to the new object
+</span></span></span><span style=display:flex><span>				<span style=color:#cf222e>if</span><span style=color:#1f2328>(</span> NewReferenceController <span style=color:#0550ae>!=</span> <span style=color:#cf222e>nullptr</span> <span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>				<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>					NewReferenceController<span style=color:#0550ae>-&gt;</span>AddSharedReference<span style=color:#1f2328>();</span>
+</span></span><span style=display:flex><span>				<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span>				<span style=color:#57606a>// Release shared reference to the old object
+</span></span></span><span style=display:flex><span>				<span style=color:#cf222e>if</span><span style=color:#1f2328>(</span> ReferenceController <span style=color:#0550ae>!=</span> <span style=color:#cf222e>nullptr</span> <span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>				<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>					ReferenceController<span style=color:#0550ae>-&gt;</span>ReleaseSharedReference<span style=color:#1f2328>();</span>
+</span></span><span style=display:flex><span>				<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span>				<span style=color:#57606a>// Assume ownership of the assigned reference counter
+</span></span></span><span style=display:flex><span>				ReferenceController <span style=color:#0550ae>=</span> NewReferenceController<span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>			<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span>			<span style=color:#cf222e>return</span> <span style=color:#0550ae>*</span><span style=color:#cf222e>this</span><span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>}</span>
+</span></span></code></pre></div><p>这里处理了一种情况，当被赋值指针指向的对象不为空，且未指向待指向对象时，应当自减计数。
+当左右一致时，这里不会进行任何操作，保证了计数的正确性。</p><p>第三种计数自减是在移动赋值时：</p><div class=highlight><pre tabindex=0 style=background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none><code class=language-CPP data-lang=CPP><span style=display:flex><span>		<span style=color:#cf222e>inline</span> FSharedReferencer<span style=color:#0550ae>&amp;</span> <span style=color:#cf222e>operator</span><span style=color:#0550ae>=</span><span style=color:#1f2328>(</span> FSharedReferencer<span style=color:#0550ae>&amp;&amp;</span> InSharedReference <span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>			<span style=color:#57606a>// Make sure we&#39;re not be reassigned to ourself!
+</span></span></span><span style=display:flex><span>			<span style=color:#cf222e>auto</span> NewReferenceController <span style=color:#0550ae>=</span> InSharedReference<span style=color:#1f2328>.</span>ReferenceController<span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>			<span style=color:#cf222e>auto</span> OldReferenceController <span style=color:#0550ae>=</span> ReferenceController<span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>			<span style=color:#cf222e>if</span><span style=color:#1f2328>(</span> NewReferenceController <span style=color:#0550ae>!=</span> OldReferenceController <span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>			<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>				<span style=color:#57606a>// Assume ownership of the assigned reference counter
+</span></span></span><span style=display:flex><span>				InSharedReference<span style=color:#1f2328>.</span>ReferenceController <span style=color:#0550ae>=</span> <span style=color:#cf222e>nullptr</span><span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>				ReferenceController                   <span style=color:#0550ae>=</span> NewReferenceController<span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span>				<span style=color:#57606a>// Release shared reference to the old object
+</span></span></span><span style=display:flex><span>				<span style=color:#cf222e>if</span><span style=color:#1f2328>(</span> OldReferenceController <span style=color:#0550ae>!=</span> <span style=color:#cf222e>nullptr</span> <span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>				<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>					OldReferenceController<span style=color:#0550ae>-&gt;</span>ReleaseSharedReference<span style=color:#1f2328>();</span>
+</span></span><span style=display:flex><span>				<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>			<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span>			<span style=color:#cf222e>return</span> <span style=color:#0550ae>*</span><span style=color:#cf222e>this</span><span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>}</span>
+</span></span></code></pre></div><p>同赋值，当被赋值指针指向的对象不为空，且未指向待指向对象时，应当自减计数，因为是移动赋值，所以入参的计数是不变的，这里不需要 Add。</p><p>通过这几处 FSharedReferencer 的逻辑，外部的 TSharedPtr 功能的实现就较为统一了，在合适的时机，维护好此成员变量即可，析构时自然减一，赋值时自然加一等等，重载较多，不再一一剖析，这里抽两个简单看一下：</p><div class=highlight><pre tabindex=0 style=background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none><code class=language-CPP data-lang=CPP><span style=display:flex><span>	<span style=color:#57606a>// 大多都是如此逻辑，赋值即可，构造时自然 new 即可
+</span></span></span><span style=display:flex><span>	FORCEINLINE <span style=color:#6639ba>TSharedPtr</span><span style=color:#1f2328>(</span> TSharedPtr <span style=color:#cf222e>const</span><span style=color:#0550ae>&amp;</span> InSharedPtr <span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>		<span style=color:#0550ae>:</span> Object<span style=color:#1f2328>(</span> InSharedPtr<span style=color:#1f2328>.</span>Object <span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>,</span> SharedReferenceCount<span style=color:#1f2328>(</span> InSharedPtr<span style=color:#1f2328>.</span>SharedReferenceCount <span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span>	<span style=color:#57606a>// 移动赋值时也一样，因为 FSharedReferencer 提供了移动赋值相关的逻辑，这里将入参的右值引用转换为右值直接赋值即可
+</span></span></span><span style=display:flex><span>	FORCEINLINE <span style=color:#6639ba>TSharedPtr</span><span style=color:#1f2328>(</span> TSharedPtr<span style=color:#0550ae>&amp;&amp;</span> InSharedPtr <span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>		<span style=color:#0550ae>:</span> Object<span style=color:#1f2328>(</span> InSharedPtr<span style=color:#1f2328>.</span>Object <span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>,</span> SharedReferenceCount<span style=color:#1f2328>(</span> MoveTemp<span style=color:#1f2328>(</span>InSharedPtr<span style=color:#1f2328>.</span>SharedReferenceCount<span style=color:#1f2328>)</span> <span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>		InSharedPtr<span style=color:#1f2328>.</span>Object <span style=color:#0550ae>=</span> <span style=color:#cf222e>nullptr</span><span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>	
+</span></span><span style=display:flex><span>	<span style=color:#57606a>// 逻辑大多与此一致，此处不再一一剖析
+</span></span></span></code></pre></div><p>UE 的 TSharedPtr 默认是非线程安全的，若要安全指定 TSharedPtr 的第二个模板参数类型 ESPMode Mode 为 ThreadSafe 即可，会以原子操作管理引用计数：</p><div class=highlight><pre tabindex=0 style=background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none><code class=language-CPP data-lang=CPP><span style=display:flex><span>		FORCEINLINE <span style=color:#cf222e>void</span> <span style=color:#6639ba>ReleaseSharedReference</span><span style=color:#1f2328>()</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>			<span style=color:#cf222e>if</span> <span style=color:#cf222e>constexpr</span> <span style=color:#1f2328>(</span>Mode <span style=color:#0550ae>==</span> ESPMode<span style=color:#0550ae>::</span>ThreadSafe<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>			<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>				<span style=color:#57606a>// std::memory_order_acq_rel is used here so that, if we do end up executing the destructor, it&#39;s not possible
+</span></span></span><span style=display:flex><span>				<span style=color:#57606a>// for side effects from executing the destructor end up being visible before we&#39;ve determined that the shared
+</span></span></span><span style=display:flex><span>				<span style=color:#57606a>// reference count is actually zero.
+</span></span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span>				int32 OldSharedCount <span style=color:#0550ae>=</span> SharedReferenceCount<span style=color:#1f2328>.</span>fetch_sub<span style=color:#1f2328>(</span><span style=color:#0550ae>1</span><span style=color:#1f2328>,</span> std<span style=color:#0550ae>::</span>memory_order_acq_rel<span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span>				checkSlow<span style=color:#1f2328>(</span>OldSharedCount <span style=color:#0550ae>&gt;</span> <span style=color:#0550ae>0</span><span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span>				<span style=color:#cf222e>if</span> <span style=color:#1f2328>(</span>OldSharedCount <span style=color:#0550ae>==</span> <span style=color:#0550ae>1</span><span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>				<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>					<span style=color:#57606a>// Last shared reference was released!  Destroy the referenced object.
+</span></span></span><span style=display:flex><span>					DestroyObject<span style=color:#1f2328>();</span>
+</span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span>					<span style=color:#57606a>// No more shared referencers, so decrement the weak reference count by one.  When the weak
+</span></span></span><span style=display:flex><span>					<span style=color:#57606a>// reference count reaches zero, this object will be deleted.
+</span></span></span><span style=display:flex><span>					ReleaseWeakReference<span style=color:#1f2328>();</span>
+</span></span><span style=display:flex><span>				<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>			<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>			
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>...</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>}</span>
+</span></span></code></pre></div><div class=highlight><pre tabindex=0 style=background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none><code class=language-CPP data-lang=CPP><span style=display:flex><span><span style=color:#cf222e>return</span> <span style=color:#cf222e>const_cast</span><span style=color:#0550ae>&lt;</span>_Atomic_integral_facade<span style=color:#0550ae>*&gt;</span><span style=color:#1f2328>(</span><span style=color:#cf222e>this</span><span style=color:#1f2328>)</span><span style=color:#0550ae>-&gt;</span>_Base<span style=color:#0550ae>::</span>fetch_add<span style=color:#1f2328>(</span>_Operand<span style=color:#1f2328>);</span>
+</span></span></code></pre></div><p>因此其实这个线程安全与 shared_ptr 差不多，引用计数是安全无锁的，但 Object 指向的对象不是。</p><p>todo Deleter（后续补充这里，用于自动调用 Deleter 完成需要主动释放的一些操作）</p><h2 id=tsharedref>TSharedRef</h2><p>TSharedRef 和 TSharedPtr 基本一致，只是 TSharedRef 在初始化的时候不能为空，与 C++ 引用和指针的区别类似。逻辑同样也是用如下两个成员变量来完成的，这里不再赘述。</p><div class=highlight><pre tabindex=0 style=background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none><code class=language-CPP data-lang=CPP><span style=display:flex><span>ObjectType<span style=color:#0550ae>*</span> Object<span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>SharedPointerInternals<span style=color:#0550ae>::</span>FSharedReferencer<span style=color:#0550ae>&lt;</span> Mode <span style=color:#0550ae>&gt;</span> SharedReferenceCount<span style=color:#1f2328>;</span>
+</span></span></code></pre></div><h2 id=tweakptr>TWeakPtr</h2><div class=highlight><pre tabindex=0 style=background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none><code class=language-CPP data-lang=CPP><span style=display:flex><span>	ObjectType<span style=color:#0550ae>*</span> Object<span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>	SharedPointerInternals<span style=color:#0550ae>::</span>FWeakReferencer<span style=color:#0550ae>&lt;</span> Mode <span style=color:#0550ae>&gt;</span> WeakReferenceCount<span style=color:#1f2328>;</span>
+</span></span></code></pre></div><p>与 TSharedPtr 差不多，也是存在两个成员变量，Object 为原始指针，WeakReferenceCount 即为管理引用计数的对象，这里对象的类型变成了 FWeakReferencer，因此我们来看下这个类的功能。</p><p>结果与 TSharedPtr 相同，同样是存储了一个 TReferenceControllerBase<mode>* ReferenceController 类型的指针。
+上文中提到，TReferenceControllerBase 中存储了两个计数：</p><div class=highlight><pre tabindex=0 style=background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none><code class=language-CPP data-lang=CPP><span style=display:flex><span>RefCountType SharedReferenceCount<span style=color:#1f2328>{</span><span style=color:#0550ae>1</span><span style=color:#1f2328>};</span>
+</span></span><span style=display:flex><span>RefCountType WeakReferenceCount<span style=color:#1f2328>{</span><span style=color:#0550ae>1</span><span style=color:#1f2328>};</span>
+</span></span></code></pre></div><p>这里我们再来看下这个 WeakReferenceCount 相关的操作：</p><div class=highlight><pre tabindex=0 style=background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none><code class=language-CPP data-lang=CPP><span style=display:flex><span>		FORCEINLINE <span style=color:#cf222e>void</span> <span style=color:#6639ba>AddWeakReference</span><span style=color:#1f2328>()</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>			<span style=color:#cf222e>if</span> <span style=color:#cf222e>constexpr</span> <span style=color:#1f2328>(</span>Mode <span style=color:#0550ae>==</span> ESPMode<span style=color:#0550ae>::</span>ThreadSafe<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>			<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>				<span style=color:#57606a>// See AddSharedReference for the same reasons that std::memory_order_relaxed is used in this function.
+</span></span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span><span style=color:#57606a>#if defined(_MSC_VER) &amp;&amp; (defined(_M_X64) || defined(_M_IX86))
+</span></span></span><span style=display:flex><span>				<span style=color:#57606a>// We do a regular SC increment here because it maps to an _InterlockedIncrement (lock inc).
+</span></span></span><span style=display:flex><span>				<span style=color:#57606a>// The codegen for a relaxed fetch_add is actually much worse under MSVC (lock xadd).
+</span></span></span><span style=display:flex><span>				<span style=color:#0550ae>++</span>WeakReferenceCount<span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span><span style=color:#57606a>#else
+</span></span></span><span style=display:flex><span>				WeakReferenceCount<span style=color:#1f2328>.</span>fetch_add<span style=color:#1f2328>(</span><span style=color:#0550ae>1</span><span style=color:#1f2328>,</span> std<span style=color:#0550ae>::</span>memory_order_relaxed<span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span><span style=color:#57606a>#endif
+</span></span></span><span style=display:flex><span>			<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>			<span style=color:#cf222e>else</span>
+</span></span><span style=display:flex><span>			<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>				<span style=color:#0550ae>++</span>WeakReferenceCount<span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>			<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>}</span>
+</span></span></code></pre></div><p>增加引用计数。</p><div class=highlight><pre tabindex=0 style=background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none><code class=language-CPP data-lang=CPP><span style=display:flex><span>		<span style=color:#cf222e>void</span> <span style=color:#6639ba>ReleaseWeakReference</span><span style=color:#1f2328>()</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>			<span style=color:#cf222e>if</span> <span style=color:#cf222e>constexpr</span> <span style=color:#1f2328>(</span>Mode <span style=color:#0550ae>==</span> ESPMode<span style=color:#0550ae>::</span>ThreadSafe<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>			<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>				<span style=color:#57606a>// See ReleaseSharedReference for the same reasons that std::memory_order_acq_rel is used in this function.
+</span></span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span>				int32 OldWeakCount <span style=color:#0550ae>=</span> WeakReferenceCount<span style=color:#1f2328>.</span>fetch_sub<span style=color:#1f2328>(</span><span style=color:#0550ae>1</span><span style=color:#1f2328>,</span> std<span style=color:#0550ae>::</span>memory_order_acq_rel<span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span>				checkSlow<span style=color:#1f2328>(</span>OldWeakCount <span style=color:#0550ae>&gt;</span> <span style=color:#0550ae>0</span><span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span>				<span style=color:#cf222e>if</span> <span style=color:#1f2328>(</span>OldWeakCount <span style=color:#0550ae>==</span> <span style=color:#0550ae>1</span><span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>				<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>					<span style=color:#57606a>// Disable this if running clang&#39;s static analyzer. Passing shared pointers
+</span></span></span><span style=display:flex><span>					<span style=color:#57606a>// and references to functions it cannot reason about, produces false
+</span></span></span><span style=display:flex><span>					<span style=color:#57606a>// positives about use-after-free in the TSharedPtr/TSharedRef destructors.
+</span></span></span><span style=display:flex><span><span style=color:#57606a>#if !defined(__clang_analyzer__)
+</span></span></span><span style=display:flex><span>					<span style=color:#57606a>// No more references to this reference count.  Destroy it!
+</span></span></span><span style=display:flex><span>					<span style=color:#cf222e>delete</span> <span style=color:#cf222e>this</span><span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span><span style=color:#57606a>#endif
+</span></span></span><span style=display:flex><span>				<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>			<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>			<span style=color:#cf222e>else</span>
+</span></span><span style=display:flex><span>			<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>				checkSlow<span style=color:#1f2328>(</span> WeakReferenceCount <span style=color:#0550ae>&gt;</span> <span style=color:#0550ae>0</span> <span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span>				<span style=color:#cf222e>if</span><span style=color:#1f2328>(</span> <span style=color:#0550ae>--</span>WeakReferenceCount <span style=color:#0550ae>==</span> <span style=color:#0550ae>0</span> <span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>				<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>					<span style=color:#57606a>// No more references to this reference count.  Destroy it!
+</span></span></span><span style=display:flex><span><span style=color:#57606a>#if !defined(__clang_analyzer__)
+</span></span></span><span style=display:flex><span>					<span style=color:#cf222e>delete</span> <span style=color:#cf222e>this</span><span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span><span style=color:#57606a>#endif
+</span></span></span><span style=display:flex><span>				<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>			<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>}</span>
+</span></span></code></pre></div><p>此处提供了这两个方法来维护计数，WeakPtr 不需要负责对象指针维护，管理好计数即可，这里计数为 0 时为 delete this 指针，这里 delete 的实际上是 FWeakReferencer 中的 TReferenceControllerBase<mode> 类型的指针。</p><p>Weak 引用计数增加的调用与 Share 一致，也是存在两种：
+第一种是构造时，存在两个重载，使用 FWeakReferencer 的构造：</p><div class=highlight><pre tabindex=0 style=background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none><code class=language-CPP data-lang=CPP><span style=display:flex><span>		FORCEINLINE <span style=color:#6639ba>FWeakReferencer</span><span style=color:#1f2328>(</span> FWeakReferencer <span style=color:#cf222e>const</span><span style=color:#0550ae>&amp;</span> InWeakRefCountPointer <span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>			<span style=color:#0550ae>:</span> ReferenceController<span style=color:#1f2328>(</span> InWeakRefCountPointer<span style=color:#1f2328>.</span>ReferenceController <span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>			<span style=color:#57606a>// If the weak referencer has a valid controller, then go ahead and add a weak reference to it!
+</span></span></span><span style=display:flex><span>			<span style=color:#cf222e>if</span><span style=color:#1f2328>(</span> ReferenceController <span style=color:#0550ae>!=</span> <span style=color:#cf222e>nullptr</span> <span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>			<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>				ReferenceController<span style=color:#0550ae>-&gt;</span>AddWeakReference<span style=color:#1f2328>();</span>
+</span></span><span style=display:flex><span>			<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>}</span>
+</span></span></code></pre></div><p>使用 FSharedReferencer 的构造：</p><div class=highlight><pre tabindex=0 style=background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none><code class=language-CPP data-lang=CPP><span style=display:flex><span>		FORCEINLINE <span style=color:#6639ba>FWeakReferencer</span><span style=color:#1f2328>(</span> FSharedReferencer<span style=color:#0550ae>&lt;</span> Mode <span style=color:#0550ae>&gt;</span> <span style=color:#cf222e>const</span><span style=color:#0550ae>&amp;</span> InSharedRefCountPointer <span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>			<span style=color:#0550ae>:</span> ReferenceController<span style=color:#1f2328>(</span> InSharedRefCountPointer<span style=color:#1f2328>.</span>ReferenceController <span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>			<span style=color:#57606a>// If the shared referencer had a valid controller, then go ahead and add a weak reference to it!
+</span></span></span><span style=display:flex><span>			<span style=color:#cf222e>if</span><span style=color:#1f2328>(</span> ReferenceController <span style=color:#0550ae>!=</span> <span style=color:#cf222e>nullptr</span> <span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>			<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>				ReferenceController<span style=color:#0550ae>-&gt;</span>AddWeakReference<span style=color:#1f2328>();</span>
+</span></span><span style=display:flex><span>			<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>}</span>
+</span></span></code></pre></div><p>第二种是赋值时，通过 AssignReferenceController 来实现</p><div class=highlight><pre tabindex=0 style=background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none><code class=language-CPP data-lang=CPP><span style=display:flex><span>		FORCEINLINE FWeakReferencer<span style=color:#0550ae>&amp;</span> <span style=color:#cf222e>operator</span><span style=color:#0550ae>=</span><span style=color:#1f2328>(</span> FWeakReferencer <span style=color:#cf222e>const</span><span style=color:#0550ae>&amp;</span> InWeakReference <span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>			AssignReferenceController<span style=color:#1f2328>(</span> InWeakReference<span style=color:#1f2328>.</span>ReferenceController <span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span>			<span style=color:#cf222e>return</span> <span style=color:#0550ae>*</span><span style=color:#cf222e>this</span><span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span>		FORCEINLINE FWeakReferencer<span style=color:#0550ae>&amp;</span> <span style=color:#cf222e>operator</span><span style=color:#0550ae>=</span><span style=color:#1f2328>(</span> FSharedReferencer<span style=color:#0550ae>&lt;</span> Mode <span style=color:#0550ae>&gt;</span> <span style=color:#cf222e>const</span><span style=color:#0550ae>&amp;</span> InSharedReference <span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>			AssignReferenceController<span style=color:#1f2328>(</span> InSharedReference<span style=color:#1f2328>.</span>ReferenceController <span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span>			<span style=color:#cf222e>return</span> <span style=color:#0550ae>*</span><span style=color:#cf222e>this</span><span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span>		<span style=color:#cf222e>inline</span> <span style=color:#cf222e>void</span> <span style=color:#6639ba>AssignReferenceController</span><span style=color:#1f2328>(</span> TReferenceControllerBase<span style=color:#0550ae>&lt;</span>Mode<span style=color:#0550ae>&gt;*</span> NewReferenceController <span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>			<span style=color:#57606a>// Only proceed if the new reference counter is different than our current
+</span></span></span><span style=display:flex><span>			<span style=color:#cf222e>if</span><span style=color:#1f2328>(</span> NewReferenceController <span style=color:#0550ae>!=</span> ReferenceController <span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>			<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>				<span style=color:#57606a>// First, add a weak reference to the new object
+</span></span></span><span style=display:flex><span>				<span style=color:#cf222e>if</span><span style=color:#1f2328>(</span> NewReferenceController <span style=color:#0550ae>!=</span> <span style=color:#cf222e>nullptr</span> <span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>				<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>					NewReferenceController<span style=color:#0550ae>-&gt;</span>AddWeakReference<span style=color:#1f2328>();</span>
+</span></span><span style=display:flex><span>				<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span>				<span style=color:#57606a>// Release weak reference to the old object
+</span></span></span><span style=display:flex><span>				<span style=color:#cf222e>if</span><span style=color:#1f2328>(</span> ReferenceController <span style=color:#0550ae>!=</span> <span style=color:#cf222e>nullptr</span> <span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>				<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>					ReferenceController<span style=color:#0550ae>-&gt;</span>ReleaseWeakReference<span style=color:#1f2328>();</span>
+</span></span><span style=display:flex><span>				<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span>				<span style=color:#57606a>// Assume ownership of the assigned reference counter
+</span></span></span><span style=display:flex><span>				ReferenceController <span style=color:#0550ae>=</span> NewReferenceController<span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>			<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>}</span>
+</span></span></code></pre></div><p>这里重载了以 FSharedReferencer 为入参的方法，与 TWeakPtr 入参 TSharedPtr 的重载提供了 TSharedPtr 通过赋值运算符转换为 SharedPtr 的能力。</p><div class=highlight><pre tabindex=0 style=background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none><code class=language-CPP data-lang=CPP><span style=display:flex><span>	FORCEINLINE TWeakPtr<span style=color:#0550ae>&amp;</span> <span style=color:#cf222e>operator</span><span style=color:#0550ae>=</span><span style=color:#1f2328>(</span> TSharedPtr<span style=color:#0550ae>&lt;</span> OtherType<span style=color:#1f2328>,</span> Mode <span style=color:#0550ae>&gt;</span> <span style=color:#cf222e>const</span><span style=color:#0550ae>&amp;</span> InSharedPtr <span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>		Object <span style=color:#0550ae>=</span> InSharedPtr<span style=color:#1f2328>.</span>Object<span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>		WeakReferenceCount <span style=color:#0550ae>=</span> InSharedPtr<span style=color:#1f2328>.</span>SharedReferenceCount<span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>		<span style=color:#cf222e>return</span> <span style=color:#0550ae>*</span><span style=color:#cf222e>this</span><span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>}</span>
+</span></span></code></pre></div><p>Weak 引用计数减少的调用则不太相同，除了析构、赋值、移动赋值外，在 FSharedReferencer 的构造时也会触发。</p><p>析构时：</p><div class=highlight><pre tabindex=0 style=background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none><code class=language-CPP data-lang=CPP><span style=display:flex><span>		FORCEINLINE <span style=color:#0550ae>~</span>FWeakReferencer<span style=color:#1f2328>()</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>			<span style=color:#cf222e>if</span><span style=color:#1f2328>(</span> ReferenceController <span style=color:#0550ae>!=</span> <span style=color:#cf222e>nullptr</span> <span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>			<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>				<span style=color:#57606a>// Tell the reference counter object that we&#39;re no longer referencing the object with
+</span></span></span><span style=display:flex><span>				<span style=color:#57606a>// this weak pointer
+</span></span></span><span style=display:flex><span>				ReferenceController<span style=color:#0550ae>-&gt;</span>ReleaseWeakReference<span style=color:#1f2328>();</span>
+</span></span><span style=display:flex><span>			<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>}</span>
+</span></span></code></pre></div><p>赋值时：</p><div class=highlight><pre tabindex=0 style=background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none><code class=language-CPP data-lang=CPP><span style=display:flex><span>		FORCEINLINE FWeakReferencer<span style=color:#0550ae>&amp;</span> <span style=color:#cf222e>operator</span><span style=color:#0550ae>=</span><span style=color:#1f2328>(</span> FWeakReferencer <span style=color:#cf222e>const</span><span style=color:#0550ae>&amp;</span> InWeakReference <span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>			AssignReferenceController<span style=color:#1f2328>(</span> InWeakReference<span style=color:#1f2328>.</span>ReferenceController <span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span>			<span style=color:#cf222e>return</span> <span style=color:#0550ae>*</span><span style=color:#cf222e>this</span><span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span>		FORCEINLINE FWeakReferencer<span style=color:#0550ae>&amp;</span> <span style=color:#cf222e>operator</span><span style=color:#0550ae>=</span><span style=color:#1f2328>(</span> FSharedReferencer<span style=color:#0550ae>&lt;</span> Mode <span style=color:#0550ae>&gt;</span> <span style=color:#cf222e>const</span><span style=color:#0550ae>&amp;</span> InSharedReference <span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>			AssignReferenceController<span style=color:#1f2328>(</span> InSharedReference<span style=color:#1f2328>.</span>ReferenceController <span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span>			<span style=color:#cf222e>return</span> <span style=color:#0550ae>*</span><span style=color:#cf222e>this</span><span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>}</span>
+</span></span></code></pre></div><p>移动赋值时：</p><div class=highlight><pre tabindex=0 style=background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none><code class=language-CPP data-lang=CPP><span style=display:flex><span>		FORCEINLINE FWeakReferencer<span style=color:#0550ae>&amp;</span> <span style=color:#cf222e>operator</span><span style=color:#0550ae>=</span><span style=color:#1f2328>(</span> FWeakReferencer<span style=color:#0550ae>&amp;&amp;</span> InWeakReference <span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>			<span style=color:#cf222e>auto</span> OldReferenceController         <span style=color:#0550ae>=</span> ReferenceController<span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>			ReferenceController                 <span style=color:#0550ae>=</span> InWeakReference<span style=color:#1f2328>.</span>ReferenceController<span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>			InWeakReference<span style=color:#1f2328>.</span>ReferenceController <span style=color:#0550ae>=</span> <span style=color:#cf222e>nullptr</span><span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>			<span style=color:#cf222e>if</span><span style=color:#1f2328>(</span> OldReferenceController <span style=color:#0550ae>!=</span> <span style=color:#cf222e>nullptr</span> <span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>			<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>				OldReferenceController<span style=color:#0550ae>-&gt;</span>ReleaseWeakReference<span style=color:#1f2328>();</span>
+</span></span><span style=display:flex><span>			<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span>			<span style=color:#cf222e>return</span> <span style=color:#0550ae>*</span><span style=color:#cf222e>this</span><span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>}</span>
+</span></span></code></pre></div><p>这里将原成员变量赋给了一个临时变量，原值若合法，则释放引用计数减一。</p><p>上面 TSharedPtr 过滤了二者相同时的情况，不进行处理，这里则没有额外逻辑，看起来也会触发 ReleaseWeakReference，但其实外部做了处理，包括 TSharedPtr 也是，当相同时直接不会进入相关赋值语句：</p><div class=highlight><pre tabindex=0 style=background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none><code class=language-CPP data-lang=CPP><span style=display:flex><span>	FORCEINLINE TWeakPtr<span style=color:#0550ae>&amp;</span> <span style=color:#cf222e>operator</span><span style=color:#0550ae>=</span><span style=color:#1f2328>(</span> TWeakPtr<span style=color:#0550ae>&amp;&amp;</span> InWeakPtr <span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>		<span style=color:#cf222e>if</span> <span style=color:#1f2328>(</span><span style=color:#cf222e>this</span> <span style=color:#0550ae>!=</span> <span style=color:#0550ae>&amp;</span>InWeakPtr<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>			Object             <span style=color:#0550ae>=</span> InWeakPtr<span style=color:#1f2328>.</span>Object<span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>			InWeakPtr<span style=color:#1f2328>.</span>Object   <span style=color:#0550ae>=</span> <span style=color:#cf222e>nullptr</span><span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>			WeakReferenceCount <span style=color:#0550ae>=</span> MoveTemp<span style=color:#1f2328>(</span>InWeakPtr<span style=color:#1f2328>.</span>WeakReferenceCount<span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>		<span style=color:#cf222e>return</span> <span style=color:#0550ae>*</span><span style=color:#cf222e>this</span><span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>}</span>
+</span></span></code></pre></div><p>这里其实搞得还挺奇怪的，TSharedPtr 里的 FTSharedReferencer 还多做了一次容错，FWeakReferencer 则没有做，可能有一些其他场景，笔者没有考虑到吧。</p><p>通过这几处 FSharedReferencer 的逻辑，外部的 TWeakPtr 功能的实现就较为统一了，在合适的时机，维护好此成员变量即可，析构时自然减一，赋值时自然加一等等，重载较多，不再一一剖析，这里还是抽两个简单看一下：</p><div class=highlight><pre tabindex=0 style=background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none><code class=language-CPP data-lang=CPP><span style=display:flex><span>	<span style=color:#57606a>// 直接赋值即可
+</span></span></span><span style=display:flex><span>	FORCEINLINE <span style=color:#6639ba>TWeakPtr</span><span style=color:#1f2328>(</span> TWeakPtr <span style=color:#cf222e>const</span><span style=color:#0550ae>&amp;</span> InWeakPtr <span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>		<span style=color:#0550ae>:</span> Object<span style=color:#1f2328>(</span> InWeakPtr<span style=color:#1f2328>.</span>Object <span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>,</span> WeakReferenceCount<span style=color:#1f2328>(</span> InWeakPtr<span style=color:#1f2328>.</span>WeakReferenceCount <span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span>	<span style=color:#57606a>// 移动赋值时也一样，因为 FWeakReferencer 提供了移动赋值相关的逻辑，这里将入参的右值引用转换为右值直接赋值即可
+</span></span></span><span style=display:flex><span>	FORCEINLINE <span style=color:#6639ba>TWeakPtr</span><span style=color:#1f2328>(</span> TWeakPtr<span style=color:#0550ae>&amp;&amp;</span> InWeakPtr <span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>		<span style=color:#0550ae>:</span> Object<span style=color:#1f2328>(</span> InWeakPtr<span style=color:#1f2328>.</span>Object <span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>,</span> WeakReferenceCount<span style=color:#1f2328>(</span> MoveTemp<span style=color:#1f2328>(</span>InWeakPtr<span style=color:#1f2328>.</span>WeakReferenceCount<span style=color:#1f2328>)</span> <span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>		InWeakPtr<span style=color:#1f2328>.</span>Object <span style=color:#0550ae>=</span> <span style=color:#cf222e>nullptr</span><span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>}</span>
+</span></span></code></pre></div><h2 id=tsharedfromthis>TSharedFromThis</h2><p>TSharedFromThis 与 STL std::enable_shared_from_this 对应，主要为了解决在一个类内获取自己 shared_ptr 的问题，这里写个例子简单看下：
+先定义一个自定义结构，这里我们随便加两个成员变量，赋两个固定初值，以值来判断是否已经释放</p><div class=highlight><pre tabindex=0 style=background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none><code class=language-CPP data-lang=CPP><span style=display:flex><span><span style=color:#cf222e>struct</span> <span style=color:#1f2328>my_struct</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>	my_struct<span style=color:#1f2328>()</span> <span style=color:#0550ae>:</span> Number<span style=color:#1f2328>(</span><span style=color:#0550ae>654321</span><span style=color:#1f2328>),</span> Time<span style=color:#1f2328>(</span><span style=color:#0550ae>0.1234567</span><span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>		FMyTestThread<span style=color:#0550ae>*</span> SimpleRunnable<span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>		SimpleRunnable <span style=color:#0550ae>=</span> <span style=color:#cf222e>new</span> FMyTestThread<span style=color:#1f2328>(</span><span style=color:#cf222e>static_cast</span><span style=color:#0550ae>&lt;</span>TSharedPtr<span style=color:#0550ae>&lt;</span>my_struct<span style=color:#0550ae>&gt;&gt;</span><span style=color:#1f2328>(</span><span style=color:#cf222e>this</span><span style=color:#1f2328>));</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>	<span style=color:#cf222e>int</span> Number<span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>	<span style=color:#cf222e>float</span> Time<span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>};</span>
+</span></span></code></pre></div><p>在构造时，起一个异步线程，这里肯定是要使用 TSharedPtr 的，这里可以理解场景中有一个监控变量的需求，或是设备池之类的功能，需要在设备构造的时候起异步线程，执行一些监控、管理之类的操作：</p><div class=highlight><pre tabindex=0 style=background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none><code class=language-CPP data-lang=CPP><span style=display:flex><span><span style=color:#cf222e>class</span> <span style=color:#1f2328>FMyTestThread</span> <span style=color:#0550ae>:</span> <span style=color:#cf222e>public</span> FRunnable
+</span></span><span style=display:flex><span><span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span><span style=color:#cf222e>public</span><span style=color:#0550ae>:</span>
+</span></span><span style=display:flex><span>	FMyTestThread<span style=color:#1f2328>(</span>TSharedPtr<span style=color:#0550ae>&lt;</span>my_struct<span style=color:#0550ae>&gt;</span> InData<span style=color:#1f2328>)</span> <span style=color:#0550ae>:</span> TestData<span style=color:#1f2328>(</span>InData<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>		Thread <span style=color:#0550ae>=</span> FRunnableThread<span style=color:#0550ae>::</span>Create<span style=color:#1f2328>(</span><span style=color:#cf222e>this</span><span style=color:#1f2328>,</span> TEXT<span style=color:#1f2328>(</span><span style=color:#0a3069>&#34;MyTestThread&#34;</span><span style=color:#1f2328>));</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>};</span>
+</span></span><span style=display:flex><span>	<span style=color:#0550ae>~</span>FMyTestThread<span style=color:#1f2328>()</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>		<span style=color:#cf222e>if</span> <span style=color:#1f2328>(</span>Thread<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>			<span style=color:#cf222e>delete</span> Thread<span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>			Thread <span style=color:#0550ae>=</span> <span style=color:#cf222e>nullptr</span><span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>};</span>
+</span></span><span style=display:flex><span>	<span style=color:#cf222e>virtual</span> <span style=color:#cf222e>bool</span> <span style=color:#6639ba>Init</span><span style=color:#1f2328>()</span> <span style=color:#cf222e>override</span> <span style=color:#1f2328>{</span> <span style=color:#cf222e>return</span> <span style=color:#6639ba>true</span><span style=color:#1f2328>;</span> <span style=color:#1f2328>};</span>
+</span></span><span style=display:flex><span>	<span style=color:#cf222e>virtual</span> uint32 <span style=color:#6639ba>Run</span><span style=color:#1f2328>()</span> <span style=color:#cf222e>override</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>		<span style=color:#cf222e>while</span> <span style=color:#1f2328>(</span><span style=color:#6639ba>true</span><span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>			<span style=color:#cf222e>if</span> <span style=color:#1f2328>(</span>TestData<span style=color:#1f2328>.</span>IsValid<span style=color:#1f2328>())</span>
+</span></span><span style=display:flex><span>			<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>				UE_LOG<span style=color:#1f2328>(</span>LogTemp<span style=color:#1f2328>,</span> Error<span style=color:#1f2328>,</span> TEXT<span style=color:#1f2328>(</span><span style=color:#0a3069>&#34;TestData Value is : %d , %f&#34;</span><span style=color:#1f2328>),</span> TestData<span style=color:#0550ae>-&gt;</span>Number<span style=color:#1f2328>,</span> TestData<span style=color:#0550ae>-&gt;</span>Time<span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span>			<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>			<span style=color:#cf222e>else</span>
+</span></span><span style=display:flex><span>			<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>				UE_LOG<span style=color:#1f2328>(</span>LogTemp<span style=color:#1f2328>,</span> Error<span style=color:#1f2328>,</span> TEXT<span style=color:#1f2328>(</span><span style=color:#0a3069>&#34;TestData is invalid&#34;</span><span style=color:#1f2328>));</span>
+</span></span><span style=display:flex><span>				<span style=color:#cf222e>return</span> <span style=color:#0550ae>0</span><span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>			<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>			FPlatformProcess<span style=color:#0550ae>::</span>Sleep<span style=color:#1f2328>(</span><span style=color:#0550ae>0.1</span><span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>};</span>
+</span></span><span style=display:flex><span>	<span style=color:#cf222e>virtual</span> <span style=color:#cf222e>void</span> <span style=color:#6639ba>Stop</span><span style=color:#1f2328>()</span><span style=color:#cf222e>override</span> <span style=color:#1f2328>{</span> <span style=color:#1f2328>};</span>
+</span></span><span style=display:flex><span>	<span style=color:#cf222e>virtual</span> <span style=color:#cf222e>void</span> <span style=color:#6639ba>Exit</span><span style=color:#1f2328>()</span> <span style=color:#cf222e>override</span> <span style=color:#1f2328>{</span> <span style=color:#1f2328>};</span>
+</span></span><span style=display:flex><span><span style=color:#cf222e>private</span><span style=color:#0550ae>:</span>
+</span></span><span style=display:flex><span>	FRunnableThread<span style=color:#0550ae>*</span> Thread<span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>	TSharedPtr<span style=color:#0550ae>&lt;</span>my_struct<span style=color:#0550ae>&gt;</span> TestData<span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>};</span>
+</span></span></code></pre></div><p>异步线程中这里只打印一些日志。
+这样的逻辑完成后，在创建我们定义的对象时，便会将自动起异步线程执行一些额外操作（这里是打印日志）。</p><p>然后我们创建一个我们类的对象，同时创建一个指向其的共享指针。
+这里还定义了一个 Button 控件，并且在按下时，会触发这里共享指针的 Reset 操作，也就是将指针浮空并计数减一。</p><div class=highlight><pre tabindex=0 style=background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none><code class=language-CPP data-lang=CPP><span style=display:flex><span><span style=color:#57606a>// .h
+</span></span></span><span style=display:flex><span>TSharedPtr<span style=color:#0550ae>&lt;</span>my_struct<span style=color:#0550ae>&gt;</span> ButtonTestData<span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span><span style=color:#57606a>// .cpp
+</span></span></span><span style=display:flex><span>Window<span style=color:#0550ae>-&gt;</span>SetContent<span style=color:#1f2328>(</span>SNew<span style=color:#1f2328>(</span>SButton<span style=color:#1f2328>).</span>OnClicked_Raw<span style=color:#1f2328>(</span><span style=color:#cf222e>this</span><span style=color:#1f2328>,</span> <span style=color:#0550ae>&amp;</span>FDirectoryTreeViewEditorModule<span style=color:#0550ae>::</span>OnButtonClicked<span style=color:#1f2328>));</span>
+</span></span><span style=display:flex><span>ButtonTestData <span style=color:#0550ae>=</span> <span style=color:#cf222e>static_cast</span><span style=color:#0550ae>&lt;</span>TSharedPtr<span style=color:#0550ae>&lt;</span>my_struct<span style=color:#0550ae>&gt;&gt;</span><span style=color:#1f2328>(</span><span style=color:#cf222e>new</span> my_struct<span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span>	
+</span></span><span style=display:flex><span>FReply FDirectoryTreeViewEditorModule<span style=color:#0550ae>::</span>OnButtonClicked<span style=color:#1f2328>()</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>	<span style=color:#cf222e>this</span><span style=color:#0550ae>-&gt;</span>ButtonTestData<span style=color:#1f2328>.</span>Reset<span style=color:#1f2328>();</span>
+</span></span><span style=display:flex><span>	UE_LOG<span style=color:#1f2328>(</span>LogTemp<span style=color:#1f2328>,</span> Error<span style=color:#1f2328>,</span> TEXT<span style=color:#1f2328>(</span><span style=color:#0a3069>&#34;Button clicked and the ButtonTestData reset.&#34;</span><span style=color:#1f2328>));</span>
+</span></span><span style=display:flex><span>	<span style=color:#cf222e>return</span> FReply<span style=color:#0550ae>::</span>Handled<span style=color:#1f2328>();</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>}</span>
+</span></span></code></pre></div><p>那么，这里指针计数减一后，异步线程里的指针指向的数据还正常吗？
+<a href=/wp-content/uploads/2023/05/image-1691993516009.png><img src=/wp-content/uploads/2023/05/image-1691993516009.png alt></a>
+答案是否定的，截图中打印的日志很明显，Button 按下后，数据已经释放了。
+其实不难理解，上文中我们已经分析了 TSharedPtr，其内维护的 FWeakReferencer 类型的变量内部的类型 TReferenceControllerBase* 的指针，只有通过同一 Ptr 构造出来的其他指针才能够指向同一个 Controller 对象，这里我们两个 Ptr 均是使用 this 指针构造出来的，因此二者其实各自维护了一个引用计数，而非同一个，因此我们 Reset Button 这里的指针后，引用计数归零，因而也就导致了数据的释放，因此异步线程里的访问也就是非法的了。
+TSharedFromThis 便是为了解决这一问题，本文本不该梳理用法，但笔者之前一直未明白 enable_shared_from_this 的使用场景，工作的这一年里，用了一些多线程，看了一些系统源码也明白了一些，因此在这里总结一下。</p><p>接下来回归正题，看下 TSharedFromThis 是如何完成的其功能。</p><div class=highlight><pre tabindex=0 style=background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none><code class=language-CPP data-lang=CPP><span style=display:flex><span><span style=color:#cf222e>mutable</span> TWeakPtr<span style=color:#0550ae>&lt;</span> ObjectType<span style=color:#1f2328>,</span> Mode <span style=color:#0550ae>&gt;</span> WeakThis<span style=color:#1f2328>;</span>
+</span></span></code></pre></div><p>只有一个 TWeakPtr 类型的成员变量，这里看一下赋值的时机（链路方法均有多个重载，取一个 TSharedRef 示例）：</p><div class=highlight><pre tabindex=0 style=background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none><code class=language-CPP data-lang=CPP><span style=display:flex><span>		<span style=color:#cf222e>template</span><span style=color:#0550ae>&lt;</span> <span style=color:#cf222e>class</span> <span style=color:#1f2328>SharedRefType</span><span style=color:#1f2328>,</span> <span style=color:#cf222e>class</span> <span style=color:#1f2328>OtherType</span> <span style=color:#0550ae>&gt;</span>
+</span></span><span style=display:flex><span>	FORCEINLINE <span style=color:#cf222e>void</span> UpdateWeakReferenceInternal<span style=color:#1f2328>(</span> TSharedRef<span style=color:#0550ae>&lt;</span> SharedRefType<span style=color:#1f2328>,</span> Mode <span style=color:#0550ae>&gt;</span> <span style=color:#cf222e>const</span><span style=color:#0550ae>*</span> InSharedRef<span style=color:#1f2328>,</span> OtherType<span style=color:#0550ae>*</span> InObject <span style=color:#1f2328>)</span> <span style=color:#cf222e>const</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>		<span style=color:#cf222e>if</span><span style=color:#1f2328>(</span> <span style=color:#0550ae>!</span>WeakThis<span style=color:#1f2328>.</span>IsValid<span style=color:#1f2328>()</span> <span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>			WeakThis <span style=color:#0550ae>=</span> TSharedRef<span style=color:#0550ae>&lt;</span> ObjectType<span style=color:#1f2328>,</span> Mode <span style=color:#0550ae>&gt;</span><span style=color:#1f2328>(</span> <span style=color:#0550ae>*</span>InSharedRef<span style=color:#1f2328>,</span> InObject <span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>}</span>
+</span></span></code></pre></div><p>存在两处，只是入参是共享引用还是指针的区别，再看下 UpdateWeakReferenceInternal 具体的时机：</p><div class=highlight><pre tabindex=0 style=background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none><code class=language-CPP data-lang=CPP><span style=display:flex><span>	<span style=color:#cf222e>template</span><span style=color:#0550ae>&lt;</span> <span style=color:#cf222e>class</span> <span style=color:#1f2328>SharedRefType</span><span style=color:#1f2328>,</span> <span style=color:#cf222e>class</span> <span style=color:#1f2328>ObjectType</span><span style=color:#1f2328>,</span> <span style=color:#cf222e>class</span> <span style=color:#1f2328>OtherType</span><span style=color:#1f2328>,</span> ESPMode Mode <span style=color:#0550ae>&gt;</span>
+</span></span><span style=display:flex><span>	FORCEINLINE <span style=color:#cf222e>void</span> EnableSharedFromThis<span style=color:#1f2328>(</span> TSharedRef<span style=color:#0550ae>&lt;</span> SharedRefType<span style=color:#1f2328>,</span> Mode <span style=color:#0550ae>&gt;</span> <span style=color:#cf222e>const</span><span style=color:#0550ae>*</span> InSharedRef<span style=color:#1f2328>,</span> ObjectType <span style=color:#cf222e>const</span><span style=color:#0550ae>*</span> InObject<span style=color:#1f2328>,</span> TSharedFromThis<span style=color:#0550ae>&lt;</span> OtherType<span style=color:#1f2328>,</span> Mode <span style=color:#0550ae>&gt;</span> <span style=color:#cf222e>const</span><span style=color:#0550ae>*</span> InShareable <span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>		<span style=color:#cf222e>if</span><span style=color:#1f2328>(</span> InShareable <span style=color:#0550ae>!=</span> <span style=color:#cf222e>nullptr</span> <span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>			InShareable<span style=color:#0550ae>-&gt;</span>UpdateWeakReferenceInternal<span style=color:#1f2328>(</span> InSharedRef<span style=color:#1f2328>,</span> <span style=color:#cf222e>const_cast</span><span style=color:#0550ae>&lt;</span> ObjectType<span style=color:#0550ae>*</span> <span style=color:#0550ae>&gt;</span><span style=color:#1f2328>(</span> InObject <span style=color:#1f2328>)</span> <span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>	
+</span></span><span style=display:flex><span>	FORCEINLINE <span style=color:#cf222e>void</span> <span style=color:#6639ba>EnableSharedFromThis</span><span style=color:#1f2328>(</span> <span style=color:#1f2328>...</span> <span style=color:#1f2328>)</span> <span style=color:#1f2328>{</span> <span style=color:#1f2328>}</span>
+</span></span></code></pre></div><p>在名为 EnableSharedFromThis 的方法中调用，而此方法会在 TSharedRef 的几处构造时调用。
+这里提供了几个重载，最后提供了一个可变参数模板，注意这里的方法段为空。</p><div class=highlight><pre tabindex=0 style=background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none><code class=language-CPP data-lang=CPP><span style=display:flex><span>	<span style=color:#cf222e>template</span> <span style=color:#0550ae>&lt;</span>
+</span></span><span style=display:flex><span>		<span style=color:#cf222e>typename</span> OtherType<span style=color:#1f2328>,</span>
+</span></span><span style=display:flex><span>		<span style=color:#cf222e>typename</span> DeleterType<span style=color:#1f2328>,</span>
+</span></span><span style=display:flex><span>		<span style=color:#cf222e>typename</span> <span style=color:#0550ae>=</span> <span style=color:#cf222e>decltype</span><span style=color:#1f2328>(</span>ImplicitConv<span style=color:#0550ae>&lt;</span>ObjectType<span style=color:#0550ae>*&gt;</span><span style=color:#1f2328>((</span>OtherType<span style=color:#0550ae>*</span><span style=color:#1f2328>)</span><span style=color:#cf222e>nullptr</span><span style=color:#1f2328>))</span>
+</span></span><span style=display:flex><span>	<span style=color:#0550ae>&gt;</span>
+</span></span><span style=display:flex><span>	FORCEINLINE TSharedRef<span style=color:#1f2328>(</span> SharedPointerInternals<span style=color:#0550ae>::</span>TRawPtrProxyWithDeleter<span style=color:#0550ae>&lt;</span> OtherType<span style=color:#1f2328>,</span> DeleterType <span style=color:#0550ae>&gt;&amp;&amp;</span> InRawPtrProxy <span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>		<span style=color:#0550ae>:</span> Object<span style=color:#1f2328>(</span> InRawPtrProxy<span style=color:#1f2328>.</span>Object <span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>,</span> SharedReferenceCount<span style=color:#1f2328>(</span> SharedPointerInternals<span style=color:#0550ae>::</span>NewCustomReferenceController<span style=color:#0550ae>&lt;</span> Mode <span style=color:#0550ae>&gt;</span><span style=color:#1f2328>(</span> InRawPtrProxy<span style=color:#1f2328>.</span>Object<span style=color:#1f2328>,</span> MoveTemp<span style=color:#1f2328>(</span> InRawPtrProxy<span style=color:#1f2328>.</span>Deleter <span style=color:#1f2328>)</span> <span style=color:#1f2328>)</span> <span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>		UE_TSHAREDPTR_STATIC_ASSERT_VALID_MODE<span style=color:#1f2328>(</span>ObjectType<span style=color:#1f2328>,</span> Mode<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span>		<span style=color:#57606a>// If the following assert goes off, it means a TSharedRef was initialized from a nullptr object pointer.
+</span></span></span><span style=display:flex><span>		<span style=color:#57606a>// Shared references must never be nullptr, so either pass a valid object or consider using TSharedPtr instead.
+</span></span></span><span style=display:flex><span>		check<span style=color:#1f2328>(</span> InRawPtrProxy<span style=color:#1f2328>.</span>Object <span style=color:#0550ae>!=</span> <span style=color:#cf222e>nullptr</span> <span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span>		<span style=color:#57606a>// If the object happens to be derived from TSharedFromThis, the following method
+</span></span></span><span style=display:flex><span>		<span style=color:#57606a>// will prime the object with a weak pointer to itself.
+</span></span></span><span style=display:flex><span>		SharedPointerInternals<span style=color:#0550ae>::</span>EnableSharedFromThis<span style=color:#1f2328>(</span> <span style=color:#cf222e>this</span><span style=color:#1f2328>,</span> InRawPtrProxy<span style=color:#1f2328>.</span>Object<span style=color:#1f2328>,</span> InRawPtrProxy<span style=color:#1f2328>.</span>Object <span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>}</span>
+</span></span></code></pre></div><p>这里的 InRawPtrProxy 暂时忽略，在调用时，入参这传入了两个 Object，只有继承了 TSharedFromThis 指针的 Object，作为入参的调用才能匹配到提供了功能的 EnableSharedFromThis 模板方法，因而构建 TSharedFromThis 的 WeakPtr，未继承者则匹配到最后的可变参数模板，执行空函数。</p><p>接下来再看一下如何执行到这些构造的。
+先看下 MakeShareable：</p><div class=highlight><pre tabindex=0 style=background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none><code class=language-CPP data-lang=CPP><span style=display:flex><span><span style=color:#cf222e>template</span><span style=color:#0550ae>&lt;</span> <span style=color:#cf222e>class</span> <span style=color:#1f2328>ObjectType</span> <span style=color:#0550ae>&gt;</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>[[nodiscard]]</span> FORCEINLINE SharedPointerInternals<span style=color:#0550ae>::</span>TRawPtrProxy<span style=color:#0550ae>&lt;</span> ObjectType <span style=color:#0550ae>&gt;</span> MakeShareable<span style=color:#1f2328>(</span> ObjectType<span style=color:#0550ae>*</span> InObject <span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>	<span style=color:#cf222e>return</span> SharedPointerInternals<span style=color:#0550ae>::</span>TRawPtrProxy<span style=color:#0550ae>&lt;</span> ObjectType <span style=color:#0550ae>&gt;</span><span style=color:#1f2328>(</span> InObject <span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>}</span>
+</span></span></code></pre></div><p>这里使用裸指针构建了一个临时对象 TRawPtrProxy 并返回，其实这里的 Proxy 本质上就是一个抽象的指针结构，其包含了上文提到的 Object 和 Controller，也就是说可以提供共享指针或引用的能力，在实现智能指针的时候，重载右值为 TRawPtrProxy 的赋值便统一了外部的调用，而不必关心左值是什么在接收。</p><p>此时我们再看下刚刚构造方法中忽略的 InRawPtrProxy，不就是此处 MakeShareable 的返回值吗？因为正常如此 TSharedPtr<t> ObjSharedPtr = MakeShareable(ObjPtr); 此处重载的本质上时移动构造，使用 InRawPtrProxy 提供的指针及 ReferenceController，就地构造。</p><p>再看下 MakeShared：</p><div class=highlight><pre tabindex=0 style=background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none><code class=language-CPP data-lang=CPP><span style=display:flex><span><span style=color:#cf222e>template</span> <span style=color:#0550ae>&lt;</span><span style=color:#cf222e>typename</span> InObjectType<span style=color:#1f2328>,</span> ESPMode InMode <span style=color:#0550ae>=</span> ESPMode<span style=color:#0550ae>::</span>ThreadSafe<span style=color:#1f2328>,</span> <span style=color:#cf222e>typename</span><span style=color:#1f2328>...</span> InArgTypes<span style=color:#0550ae>&gt;</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>[[nodiscard]]</span> FORCEINLINE TSharedRef<span style=color:#0550ae>&lt;</span>InObjectType<span style=color:#1f2328>,</span> InMode<span style=color:#0550ae>&gt;</span> MakeShared<span style=color:#1f2328>(</span>InArgTypes<span style=color:#0550ae>&amp;&amp;</span><span style=color:#1f2328>...</span> Args<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>	SharedPointerInternals<span style=color:#0550ae>::</span>TIntrusiveReferenceController<span style=color:#0550ae>&lt;</span>InObjectType<span style=color:#1f2328>,</span> InMode<span style=color:#0550ae>&gt;*</span> Controller <span style=color:#0550ae>=</span> SharedPointerInternals<span style=color:#0550ae>::</span>NewIntrusiveReferenceController<span style=color:#0550ae>&lt;</span>InMode<span style=color:#1f2328>,</span> InObjectType<span style=color:#0550ae>&gt;</span><span style=color:#1f2328>(</span>Forward<span style=color:#0550ae>&lt;</span>InArgTypes<span style=color:#0550ae>&gt;</span><span style=color:#1f2328>(</span>Args<span style=color:#1f2328>)...);</span>
+</span></span><span style=display:flex><span>	<span style=color:#cf222e>return</span> UE<span style=color:#0550ae>::</span>Core<span style=color:#0550ae>::</span>Private<span style=color:#0550ae>::</span>MakeSharedRef<span style=color:#0550ae>&lt;</span>InObjectType<span style=color:#1f2328>,</span> InMode<span style=color:#0550ae>&gt;</span><span style=color:#1f2328>(</span>Controller<span style=color:#0550ae>-&gt;</span>GetObjectPtr<span style=color:#1f2328>(),</span> <span style=color:#1f2328>(</span>SharedPointerInternals<span style=color:#0550ae>::</span>TReferenceControllerBase<span style=color:#0550ae>&lt;</span>InMode<span style=color:#0550ae>&gt;*</span><span style=color:#1f2328>)</span>Controller<span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>}</span>
+</span></span></code></pre></div><p>注释中提到与 std:：make_shared 一致，分配 ObjectType 和 controller 到一块内存上，连续内存分配，有较好的效率。这里对入参的右值通过 Forward 完美转发到了 NewIntrusiveReferenceController 方法，</p><div class=highlight><pre tabindex=0 style=background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none><code class=language-CPP data-lang=CPP><span style=display:flex><span>		<span style=color:#cf222e>template</span> <span style=color:#0550ae>&lt;</span><span style=color:#cf222e>typename</span><span style=color:#1f2328>...</span> ArgTypes<span style=color:#0550ae>&gt;</span>
+</span></span><span style=display:flex><span>		<span style=color:#cf222e>explicit</span> TIntrusiveReferenceController<span style=color:#1f2328>(</span>ArgTypes<span style=color:#0550ae>&amp;&amp;</span><span style=color:#1f2328>...</span> Args<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>			<span style=color:#cf222e>new</span> <span style=color:#1f2328>((</span><span style=color:#cf222e>void</span><span style=color:#0550ae>*</span><span style=color:#1f2328>)</span><span style=color:#0550ae>&amp;</span>ObjectStorage<span style=color:#1f2328>)</span> ObjectType<span style=color:#1f2328>(</span>Forward<span style=color:#0550ae>&lt;</span>ArgTypes<span style=color:#0550ae>&gt;</span><span style=color:#1f2328>(</span>Args<span style=color:#1f2328>)...);</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>}</span>
+</span></span></code></pre></div><p>可以看到这里实际上是调用 placement_new 在 ObjectStorage 上创建对象，而 ObjectStorage 会在编译期对模板参数 sizeof 来得到实际的大小，因而内存大小与传入的类对象是匹配的：</p><div class=highlight><pre tabindex=0 style=background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none><code class=language-CPP data-lang=CPP><span style=display:flex><span>	<span style=color:#cf222e>template</span><span style=color:#0550ae>&lt;</span><span style=color:#cf222e>typename</span> ElementType<span style=color:#0550ae>&gt;</span>
+</span></span><span style=display:flex><span>	<span style=color:#cf222e>struct</span> <span style=color:#1f2328>TTypeCompatibleBytes</span> <span style=color:#0550ae>:</span>
+</span></span><span style=display:flex><span>		<span style=color:#cf222e>public</span> TAlignedBytes<span style=color:#0550ae>&lt;</span>
+</span></span><span style=display:flex><span>			<span style=color:#cf222e>sizeof</span><span style=color:#1f2328>(</span>ElementType<span style=color:#1f2328>),</span>
+</span></span><span style=display:flex><span>			<span style=color:#cf222e>alignof</span><span style=color:#1f2328>(</span>ElementType<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>			<span style=color:#0550ae>&gt;</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>		<span style=color:#cf222e>using</span> ElementTypeAlias_NatVisHelper <span style=color:#0550ae>=</span> ElementType<span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>		ElementType<span style=color:#0550ae>*</span>		<span style=color:#6639ba>GetTypedPtr</span><span style=color:#1f2328>()</span>		<span style=color:#1f2328>{</span> <span style=color:#cf222e>return</span> <span style=color:#1f2328>(</span>ElementType<span style=color:#0550ae>*</span><span style=color:#1f2328>)</span><span style=color:#cf222e>this</span><span style=color:#1f2328>;</span>  <span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>		<span style=color:#cf222e>const</span> ElementType<span style=color:#0550ae>*</span>	<span style=color:#6639ba>GetTypedPtr</span><span style=color:#1f2328>()</span> <span style=color:#cf222e>const</span>	<span style=color:#1f2328>{</span> <span style=color:#cf222e>return</span> <span style=color:#1f2328>(</span><span style=color:#cf222e>const</span> ElementType<span style=color:#0550ae>*</span><span style=color:#1f2328>)</span><span style=color:#cf222e>this</span><span style=color:#1f2328>;</span> <span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>};</span>
+</span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span>	<span style=color:#cf222e>template</span><span style=color:#0550ae>&lt;</span>int32 Size<span style=color:#0550ae>&gt;</span>
+</span></span><span style=display:flex><span>	<span style=color:#cf222e>struct</span> <span style=color:#1f2328>TAlignedBytes</span><span style=color:#0550ae>&lt;</span>Size<span style=color:#1f2328>,</span><span style=color:#0550ae>1</span><span style=color:#0550ae>&gt;</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>		uint8 Pad<span style=color:#1f2328>[</span>Size<span style=color:#1f2328>];</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>};</span>
+</span></span></code></pre></div><p>引用一下知乎 quabqi 这一块的解释：</p><blockquote><p>再看第二个函数MakeShared，他接收的参数是一堆可变的参数，看注释也说了，等价于std::make_shared，直接在一块内存上构造智能指针和对象本身，好处是对内存就非常友好，减少了一个内存碎片。可以想象一下，如果直接使用TSharedPtr(new T())的形式构造智能指针，其中new T()会先分配一次内存，然后TSharedPtr内部构造ReferenceController又分配了一次内存，这样两块内存不是连续的，耗时也会更高一些，在大量使用智能指针时，性能肯定就不那么好了。这里内部实现就是前面提到的NewIntrusiveReferenceController，这种特殊的构造方式。可以看到内部其实就是直接在Controller自己的内存上，通过placement_new来构造出实际对象，ObjectStorage大小和外部对象一样，但通过模板抹去了对象本身类型，在编译期就计算出大小的一个变量，而整个智能指针的大小就是Controller基类+ObjectStorage的大小，一次分配就完成了构造，这是一个很出色的设计。因此在实践中一定要优先使用这个函数。</p></blockquote><p>然后使用 TSharedRef 提供的友元函数 MakeSharedRef 转调了 TSharedRef 的这个构造：</p><div class=highlight><pre tabindex=0 style=background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none><code class=language-CPP data-lang=CPP><span style=display:flex><span>	FORCEINLINE <span style=color:#cf222e>explicit</span> <span style=color:#6639ba>TSharedRef</span><span style=color:#1f2328>(</span>ObjectType<span style=color:#0550ae>*</span> InObject<span style=color:#1f2328>,</span> SharedPointerInternals<span style=color:#0550ae>::</span>TReferenceControllerBase<span style=color:#0550ae>&lt;</span>Mode<span style=color:#0550ae>&gt;*</span> InSharedReferenceCount<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>		<span style=color:#0550ae>:</span> Object<span style=color:#1f2328>(</span>InObject<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>,</span> SharedReferenceCount<span style=color:#1f2328>(</span>InSharedReferenceCount<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>		UE_TSHAREDPTR_STATIC_ASSERT_VALID_MODE<span style=color:#1f2328>(</span>ObjectType<span style=color:#1f2328>,</span> Mode<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span>		Init<span style=color:#1f2328>(</span>InObject<span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>	
+</span></span><span style=display:flex><span>		<span style=color:#cf222e>template</span><span style=color:#0550ae>&lt;</span><span style=color:#cf222e>class</span> <span style=color:#1f2328>OtherType</span><span style=color:#0550ae>&gt;</span>
+</span></span><span style=display:flex><span>	<span style=color:#cf222e>void</span> Init<span style=color:#1f2328>(</span>OtherType<span style=color:#0550ae>*</span> InObject<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>		check<span style=color:#1f2328>(</span>InObject <span style=color:#0550ae>!=</span> <span style=color:#cf222e>nullptr</span><span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span>		SharedPointerInternals<span style=color:#0550ae>::</span>EnableSharedFromThis<span style=color:#1f2328>(</span><span style=color:#cf222e>this</span><span style=color:#1f2328>,</span> InObject<span style=color:#1f2328>,</span> InObject<span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>}</span>
+</span></span></code></pre></div><p>这里的 Init 方法中，调用了 EnableSharedFromThis 完成 TSharedFromThis Weak 指针的初始化方法。</p><p>至此，TSharedFromThis 指针的功能就完成了，其提供的 AsShared 相关方法：</p><div class=highlight><pre tabindex=0 style=background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none><code class=language-CPP data-lang=CPP><span style=display:flex><span>	<span style=color:#1f2328>[[nodiscard]]</span> TSharedRef<span style=color:#0550ae>&lt;</span> ObjectType<span style=color:#1f2328>,</span> Mode <span style=color:#0550ae>&gt;</span> AsShared<span style=color:#1f2328>()</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>		TSharedPtr<span style=color:#0550ae>&lt;</span> ObjectType<span style=color:#1f2328>,</span> Mode <span style=color:#0550ae>&gt;</span> SharedThis<span style=color:#1f2328>(</span> WeakThis<span style=color:#1f2328>.</span>Pin<span style=color:#1f2328>()</span> <span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span>		check<span style=color:#1f2328>(</span> SharedThis<span style=color:#1f2328>.</span>Get<span style=color:#1f2328>()</span> <span style=color:#0550ae>==</span> <span style=color:#cf222e>this</span> <span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span>		<span style=color:#cf222e>return</span> <span style=color:#6639ba>MoveTemp</span><span style=color:#1f2328>(</span> SharedThis <span style=color:#1f2328>).</span>ToSharedRef<span style=color:#1f2328>();</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>}</span>
+</span></span></code></pre></div><p>通过 WeakThis 指针完成转换即可，这里为了效率返回的是一个右值引用，因为各个构造及赋值均重载了右值引用的方法，所以外部用起来没有区别，其他 AsWeak 等大抵相同不再赘述。</p><h2 id=tuniqueptr>TUniquePtr</h2><p>TUniquePtr 与 std::unique_ptr 相同，实现了独享所有权的语义，即一个 TUniquePtr 对象同一时间只能绑定一个动态分配的对象，且对该对象有唯一的所有权。</p><p>UE 这里与 stl 的也类似，针对数组类型提供了特化版本的实现和对应的 deleter，这里我们先看下普通版本的逻辑。（之前写过一篇<a href=/array-new-array-delete/>new 和 delete 搭配使用的文章，读者有兴趣可以读下</a>）</p><div class=highlight><pre tabindex=0 style=background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none><code class=language-CPP data-lang=CPP><span style=display:flex><span><span style=color:#cf222e>private</span><span style=color:#0550ae>:</span>
+</span></span><span style=display:flex><span>	<span style=color:#cf222e>using</span> PtrType <span style=color:#0550ae>=</span> T<span style=color:#0550ae>*</span><span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>	LAYOUT_FIELD<span style=color:#1f2328>(</span>PtrType<span style=color:#1f2328>,</span> Ptr<span style=color:#1f2328>);</span>
+</span></span></code></pre></div><p>这里先对模板参数 T* 起了一个别名 PtrType，用以指代模板类型指针，然后使用了一个 LAYOUT_FIELD 宏。</p><p>这里展开这个 LAYOUT_FIELD 宏看一下：</p><div class=highlight><pre tabindex=0 style=background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none><code class=language-CPP data-lang=CPP><span style=display:flex><span>	PtrType Ptr<span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>	__pragma <span style=color:#1f2328>(</span>warning<span style=color:#1f2328>(</span>push<span style=color:#1f2328>))</span>
+</span></span><span style=display:flex><span>	__pragma <span style=color:#1f2328>(</span>warning<span style=color:#1f2328>(</span><span style=color:#900;font-weight:700>disable</span><span style=color:#1f2328>:</span> <span style=color:#0550ae>4995</span><span style=color:#1f2328>))</span>
+</span></span><span style=display:flex><span>	__pragma <span style=color:#1f2328>(</span>warning<span style=color:#1f2328>(</span><span style=color:#900;font-weight:700>disable</span><span style=color:#1f2328>:</span> <span style=color:#0550ae>4996</span><span style=color:#1f2328>))</span>
+</span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span>	<span style=color:#cf222e>template</span> <span style=color:#0550ae>&lt;&gt;</span>
+</span></span><span style=display:flex><span>	<span style=color:#cf222e>struct</span> <span style=color:#1f2328>InternalLinkType</span><span style=color:#0550ae>&lt;</span><span style=color:#0550ae>874056343</span> <span style=color:#0550ae>-</span> CounterBase<span style=color:#0550ae>&gt;</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span>		<span style=color:#cf222e>static</span> <span style=color:#cf222e>void</span> <span style=color:#6639ba>Initialize</span><span style=color:#1f2328>(</span>FTypeLayoutDesc<span style=color:#0550ae>&amp;</span> TypeDesc<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>			InternalLinkType<span style=color:#0550ae>&lt;</span><span style=color:#0550ae>874056343</span> <span style=color:#0550ae>-</span> CounterBase <span style=color:#0550ae>+</span> <span style=color:#0550ae>1</span><span style=color:#0550ae>&gt;::</span>Initialize<span style=color:#1f2328>(</span>TypeDesc<span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span>			<span style=color:#cf222e>alignas</span><span style=color:#1f2328>(</span>FFieldLayoutDesc<span style=color:#1f2328>)</span> <span style=color:#cf222e>static</span> uint8 FieldBuffer<span style=color:#1f2328>[</span><span style=color:#cf222e>sizeof</span><span style=color:#1f2328>(</span>FFieldLayoutDesc<span style=color:#1f2328>)]</span> <span style=color:#0550ae>=</span> <span style=color:#1f2328>{</span><span style=color:#0550ae>0</span><span style=color:#1f2328>};</span>
+</span></span><span style=display:flex><span>			FFieldLayoutDesc<span style=color:#0550ae>&amp;</span> FieldDesc <span style=color:#0550ae>=</span> <span style=color:#0550ae>*</span><span style=color:#1f2328>(</span>FFieldLayoutDesc<span style=color:#0550ae>*</span><span style=color:#1f2328>)</span>FieldBuffer<span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>			FieldDesc<span style=color:#1f2328>.</span>Name <span style=color:#0550ae>=</span> <span style=color:#0a3069>L</span><span style=color:#0a3069>&#34;Ptr&#34;</span><span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>			FieldDesc<span style=color:#1f2328>.</span>UFieldNameLength <span style=color:#0550ae>=</span> Freeze<span style=color:#0550ae>::</span>FindFieldNameLength<span style=color:#1f2328>(</span>FieldDesc<span style=color:#1f2328>.</span>Name<span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span>			FieldDesc<span style=color:#1f2328>.</span>Type <span style=color:#0550ae>=</span> <span style=color:#0550ae>&amp;</span>StaticGetTypeLayoutDesc<span style=color:#0550ae>&lt;</span>PtrType<span style=color:#0550ae>&gt;</span><span style=color:#1f2328>();</span>
+</span></span><span style=display:flex><span>			FieldDesc<span style=color:#1f2328>.</span>WriteFrozenMemoryImageFunc <span style=color:#0550ae>=</span> TGetFreezeImageFieldHelper<span style=color:#0550ae>&lt;</span>PtrType<span style=color:#0550ae>&gt;::</span>Do<span style=color:#1f2328>();</span>
+</span></span><span style=display:flex><span>			FieldDesc<span style=color:#1f2328>.</span>Offset <span style=color:#0550ae>=</span> <span style=color:#1f2328>((</span><span style=color:#0550ae>::</span>size_t<span style=color:#1f2328>)</span><span style=color:#0550ae>&amp;</span><span style=color:#cf222e>reinterpret_cast</span><span style=color:#0550ae>&lt;</span><span style=color:#cf222e>char</span> <span style=color:#cf222e>const</span> <span style=color:#cf222e>volatile</span><span style=color:#0550ae>&amp;&gt;</span><span style=color:#1f2328>((((</span>DerivedType<span style=color:#0550ae>*</span><span style=color:#1f2328>)</span><span style=color:#0550ae>0</span><span style=color:#1f2328>)</span><span style=color:#0550ae>-&gt;</span>Ptr<span style=color:#1f2328>)));</span>
+</span></span><span style=display:flex><span>			FieldDesc<span style=color:#1f2328>.</span>NumArray <span style=color:#0550ae>=</span> <span style=color:#0550ae>1u</span><span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>			FieldDesc<span style=color:#1f2328>.</span>Flags <span style=color:#0550ae>=</span> EFieldLayoutFlags<span style=color:#0550ae>::</span>MakeFlags<span style=color:#1f2328>();</span>
+</span></span><span style=display:flex><span>			FieldDesc<span style=color:#1f2328>.</span>BitFieldSize <span style=color:#0550ae>=</span> <span style=color:#0550ae>0u</span><span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>			FieldDesc<span style=color:#1f2328>.</span>Next <span style=color:#0550ae>=</span> TypeDesc<span style=color:#1f2328>.</span>Fields<span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>			TypeDesc<span style=color:#1f2328>.</span>Fields <span style=color:#0550ae>=</span> <span style=color:#0550ae>&amp;</span>FieldDesc<span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>};</span>
+</span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span>	__pragma <span style=color:#1f2328>(</span>warning<span style=color:#1f2328>(</span>pop<span style=color:#1f2328>));</span>
+</span></span></code></pre></div><p>可以看到，LAYOUT_FIELD(PtrType, Ptr) 展开成了 PtrType Ptr; 和下面的一段代码，下面的代码可以看出是一个 InternalLinkType 的特化，它提供了一个 static 的方法，完成了该字段的类型反射能力。
+在 静态方法 Initialize 里，首先不断递归调用上一个 InternalLinkType 特化的 Initialize，形成了链表结构，然后指定内存对齐方式，分配结构 FieldBuffer，再取出字段描述符 FieldDesc，并填入名称、类型、偏移等信息。
+这一块没找到太多文章，自己的理解不一定正确，凑活看看，但大体能明白这里是在编译期完成了字段偏移、大小的计算，提供了高效的内存布局访问方案。</p><p>对于我们分析 TUniquePtr 而言，暂时也不太需要关心这些，理解为定义了一个指针类型变量 Ptr 即可。
+TUniquePtr 最核心的逻辑是删除了拷贝构造和赋值，以此来保证独占性（🤣）：</p><div class=highlight><pre tabindex=0 style=background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none><code class=language-CPP data-lang=CPP><span style=display:flex><span>	TUniquePtr<span style=color:#1f2328>(</span><span style=color:#cf222e>const</span> TUniquePtr<span style=color:#0550ae>&amp;</span><span style=color:#1f2328>)</span> <span style=color:#0550ae>=</span> <span style=color:#cf222e>delete</span><span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>	TUniquePtr<span style=color:#0550ae>&amp;</span> <span style=color:#cf222e>operator</span><span style=color:#0550ae>=</span><span style=color:#1f2328>(</span><span style=color:#cf222e>const</span> TUniquePtr<span style=color:#0550ae>&amp;</span><span style=color:#1f2328>)</span> <span style=color:#0550ae>=</span> <span style=color:#cf222e>delete</span><span style=color:#1f2328>;</span>
+</span></span></code></pre></div><p>除了针对 nullptr 和 原始指针的构造外，提供了移动构造和移动赋值，以提供转移所用权能力：</p><div class=highlight><pre tabindex=0 style=background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none><code class=language-CPP data-lang=CPP><span style=display:flex><span>	<span style=color:#57606a>// 移动构造示例
+</span></span></span><span style=display:flex><span>	FORCEINLINE <span style=color:#6639ba>TUniquePtr</span><span style=color:#1f2328>(</span>TUniquePtr<span style=color:#0550ae>&amp;&amp;</span> Other<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>		<span style=color:#0550ae>:</span> Deleter<span style=color:#1f2328>(</span>MoveTemp<span style=color:#1f2328>(</span>Other<span style=color:#1f2328>.</span>GetDeleter<span style=color:#1f2328>()))</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>,</span> Ptr    <span style=color:#1f2328>(</span>Other<span style=color:#1f2328>.</span>Ptr<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>		Other<span style=color:#1f2328>.</span>Ptr <span style=color:#0550ae>=</span> <span style=color:#cf222e>nullptr</span><span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>	
+</span></span><span style=display:flex><span>	<span style=color:#57606a>// 移动赋值示例
+</span></span></span><span style=display:flex><span>		FORCEINLINE TUniquePtr<span style=color:#0550ae>&amp;</span> <span style=color:#cf222e>operator</span><span style=color:#0550ae>=</span><span style=color:#1f2328>(</span>TUniquePtr<span style=color:#0550ae>&amp;&amp;</span> Other<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>		<span style=color:#cf222e>if</span> <span style=color:#1f2328>(</span><span style=color:#cf222e>this</span> <span style=color:#0550ae>!=</span> <span style=color:#0550ae>&amp;</span>Other<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>			<span style=color:#57606a>// We delete last, because we don&#39;t want odd side effects if the destructor of T relies on the state of this or Other
+</span></span></span><span style=display:flex><span>			T<span style=color:#0550ae>*</span> OldPtr <span style=color:#0550ae>=</span> Ptr<span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>			Ptr <span style=color:#0550ae>=</span> Other<span style=color:#1f2328>.</span>Ptr<span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>			Other<span style=color:#1f2328>.</span>Ptr <span style=color:#0550ae>=</span> <span style=color:#cf222e>nullptr</span><span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>			GetDeleter<span style=color:#1f2328>()(</span>OldPtr<span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span>		GetDeleter<span style=color:#1f2328>()</span> <span style=color:#0550ae>=</span> MoveTemp<span style=color:#1f2328>(</span>Other<span style=color:#1f2328>.</span>GetDeleter<span style=color:#1f2328>());</span>
+</span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span>		<span style=color:#cf222e>return</span> <span style=color:#0550ae>*</span><span style=color:#cf222e>this</span><span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>}</span>
+</span></span></code></pre></div><p>提供指针语义 * 和 -> 操作：</p><div class=highlight><pre tabindex=0 style=background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none><code class=language-CPP data-lang=CPP><span style=display:flex><span>	FORCEINLINE T<span style=color:#0550ae>*</span> <span style=color:#cf222e>operator</span><span style=color:#0550ae>-&gt;</span><span style=color:#1f2328>()</span> <span style=color:#cf222e>const</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>		<span style=color:#cf222e>return</span> Ptr<span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span>	FORCEINLINE T<span style=color:#0550ae>&amp;</span> <span style=color:#cf222e>operator</span><span style=color:#0550ae>*</span><span style=color:#1f2328>()</span> <span style=color:#cf222e>const</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>		<span style=color:#cf222e>return</span> <span style=color:#0550ae>*</span>Ptr<span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>}</span>
+</span></span></code></pre></div><p>Reset、Release、Get 等</p><div class=highlight><pre tabindex=0 style=background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none><code class=language-CPP data-lang=CPP><span style=display:flex><span>	
+</span></span><span style=display:flex><span>	<span style=color:#57606a>// 赋值新对象，销毁旧对象，默认 nullptr 即 销毁
+</span></span></span><span style=display:flex><span>	FORCEINLINE <span style=color:#cf222e>void</span> <span style=color:#6639ba>Reset</span><span style=color:#1f2328>(</span>T<span style=color:#0550ae>*</span> InPtr <span style=color:#0550ae>=</span> <span style=color:#cf222e>nullptr</span><span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>		<span style=color:#cf222e>if</span> <span style=color:#1f2328>(</span>Ptr <span style=color:#0550ae>!=</span> InPtr<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>			T<span style=color:#0550ae>*</span> OldPtr <span style=color:#0550ae>=</span> Ptr<span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>			Ptr <span style=color:#0550ae>=</span> InPtr<span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>			GetDeleter<span style=color:#1f2328>()(</span>OldPtr<span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>	
+</span></span><span style=display:flex><span>	<span style=color:#57606a>// 释放控制权并返回，当前指针置空
+</span></span></span><span style=display:flex><span>	FORCEINLINE T<span style=color:#0550ae>*</span> <span style=color:#6639ba>Release</span><span style=color:#1f2328>()</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>		T<span style=color:#0550ae>*</span> Result <span style=color:#0550ae>=</span> Ptr<span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>		Ptr <span style=color:#0550ae>=</span> <span style=color:#cf222e>nullptr</span><span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>		<span style=color:#cf222e>return</span> Result<span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>	
+</span></span><span style=display:flex><span>	<span style=color:#57606a>// 返回指向所属对象的指针
+</span></span></span><span style=display:flex><span>	FORCEINLINE T<span style=color:#0550ae>*</span> <span style=color:#6639ba>Get</span><span style=color:#1f2328>()</span> <span style=color:#cf222e>const</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>		<span style=color:#cf222e>return</span> Ptr<span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>}</span>
+</span></span></code></pre></div><p>上述方法很多的参数可以指定 Deleter，默认的 Deleter 没有额外的逻辑，只是 delete 掉 Ptr：</p><div class=highlight><pre tabindex=0 style=background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none><code class=language-CPP data-lang=CPP><span style=display:flex><span><span style=color:#cf222e>template</span> <span style=color:#0550ae>&lt;</span><span style=color:#cf222e>typename</span> T<span style=color:#0550ae>&gt;</span>
+</span></span><span style=display:flex><span><span style=color:#cf222e>struct</span> <span style=color:#1f2328>TDefaultDelete</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>...</span>
+</span></span><span style=display:flex><span>	<span style=color:#cf222e>void</span> <span style=color:#cf222e>operator</span><span style=color:#1f2328>()(</span>T<span style=color:#0550ae>*</span> Ptr<span style=color:#1f2328>)</span> <span style=color:#cf222e>const</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>		<span style=color:#cf222e>delete</span> Ptr<span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>};</span>
+</span></span></code></pre></div><p>如果对于对象的销毁需要有一些额外逻辑，执行特定销毁方法时可以指定。</p><p>再来看一下数组特化版本的模板，直接一个简单的模板参数指针：</p><div class=highlight><pre tabindex=0 style=background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none><code class=language-C++ data-lang=C++><span style=display:flex><span>T<span style=color:#0550ae>*</span> Ptr<span style=color:#1f2328>;</span>
+</span></span></code></pre></div><p>默认的 Deleter 改为了 delete [] 释放数组空间。</p><div class=highlight><pre tabindex=0 style=background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none><code class=language-CPP data-lang=CPP><span style=display:flex><span>	<span style=color:#cf222e>void</span> <span style=color:#6639ba>operator</span><span style=color:#1f2328>()(</span>U<span style=color:#0550ae>*</span> Ptr<span style=color:#1f2328>)</span> <span style=color:#cf222e>const</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>		<span style=color:#cf222e>delete</span> <span style=color:#1f2328>[]</span> Ptr<span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>}</span>
+</span></span></code></pre></div><p>没有重载 -> 和 * 运算符，重载了 [] 运算符，因此数组版本可以通过 Get() 方法来获取原始指针或 [] 形式访问。</p><div class=highlight><pre tabindex=0 style=background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none><code class=language-CPP data-lang=CPP><span style=display:flex><span>	FORCEINLINE T<span style=color:#0550ae>*</span> <span style=color:#6639ba>Get</span><span style=color:#1f2328>()</span> <span style=color:#cf222e>const</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>		<span style=color:#cf222e>return</span> Ptr<span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>	
+</span></span><span style=display:flex><span>	FORCEINLINE T<span style=color:#0550ae>&amp;</span> <span style=color:#cf222e>operator</span><span style=color:#1f2328>[](</span>SIZE_T Index<span style=color:#1f2328>)</span> <span style=color:#cf222e>const</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>		<span style=color:#cf222e>return</span> Ptr<span style=color:#1f2328>[</span>Index<span style=color:#1f2328>];</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>}</span>
+</span></span></code></pre></div><p>参考文章：
+<a href=https://zhuanlan.zhihu.com/p/369974105>知乎 quabqi：UE4的智能指针 TSharedPtr</a>
+<a href=https://www.cnblogs.com/straywriter/p/15879148.html>博客园 UE4 LAYOUT_FIELD 分析</a></p></div><ul class="terms tag-list" aria-label=标签><li><a href=/tag/c/>#C++</a></li><li><a href=/tag/editor/>#Editor</a></li><li><a href=/tag/ue/>#UE</a></li><li><a href=/tag/ue5/>#UE5</a></li><li><a href=/tag/%E6%99%BA%E8%83%BD%E6%8C%87%E9%92%88/>#智能指针</a></li></ul></article></main><footer class=foot><a href=/>五里雾</a></footer></body></html>

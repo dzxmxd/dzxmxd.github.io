@@ -1,0 +1,100 @@
+<!doctype html><html lang=zh-CN><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>蓝桥杯模拟-十一届决赛 · 五里雾</title><meta name=description content="如堕五里雾，一个爱设计的程序员。"><link rel=canonical href=https://dzxmxd.github.io/%E8%93%9D%E6%A1%A5%E6%9D%AF%E6%A8%A1%E6%8B%9F-%E5%8D%81%E4%B8%80%E5%B1%8A%E5%86%B3%E8%B5%9B/><link rel=stylesheet href=/css/blog.css><link rel=alternate type=application/rss+xml title=五里雾 href=https://dzxmxd.github.io/index.xml></head><body><a class=skip href=#main>跳到正文</a><header class=masthead><a class=wordmark href=/>五里雾</a><nav aria-label=主导航><a href=/>文章</a>
+<a href=/tileline/>时间线</a>
+<a href=/index.xml>RSS</a></nav></header><main id=main><article class=article><header class=intro><time datetime=2021-06-03>2021 年 06 月 03 日</time><h1>蓝桥杯模拟-十一届决赛</h1><ul class=terms><li><a href=/%E5%88%B7%E9%A2%98%E8%AE%B0%E5%BD%95/>刷题记录</a></li><li><a href=/%E5%88%B7%E9%A2%98%E8%AE%B0%E5%BD%95/%E8%93%9D%E6%A1%A5%E6%9D%AF/>蓝桥杯</a></li></ul></header><div class=prose><h5 id=试题a美丽的2>试题A：美丽的2</h5><figure class=wp-block-image><img alt src=/media/external/cbcfd0b77333c37483d0.jpg></figure><pre tabindex=0><code>def include_2(num):
+    while(num&gt;0):
+        p = num % 10
+        if p==2:
+            return True
+        num = num // 10
+    return False
+    
+ans=0
+for i in range(1,2021):
+    if include_2(i):
+        ans+=1
+print(ans)
+</code></pre><h5 id=%E8%AF%95%E9%A2%98B%EF%BC%9A%E5%90%88%E6%95%B0%E4%B8%AA%E6%95%B0>试题B：合数个数</h5><figure class=wp-block-image><img alt src=/media/external/7fc00d0b511300304a90.jpg></figure><pre tabindex=0><code>def is_he(n):
+    for i in range(2,n//2+1):
+        if(n%i == 0):
+            return True
+    return False
+
+ans = 0
+for i in range(3,2021):
+    if is_he(i):
+        ans+=1
+ans+=0
+
+print(ans)
+</code></pre><h5 id=试题c阶乘约数>试题C：阶乘约数</h5><figure class=wp-block-image><img alt src=/media/external/5d6d36c0e96875853712.jpg></figure><pre tabindex=0><code>import itertools
+
+import math
+def fac(num):
+    if(num&gt;1):
+        return num * fac(num-1)
+    return 1
+
+lst = [i for i in range(2,101)]
+print(lst)
+
+num = set()
+for i in range(2,101):
+    for l in itertools.combinations(lst,i):
+        count = 1
+        for j in l:
+            count*=j
+        num.add(count)
+print(num)
+print(len(num))
+</code></pre><h5 id=试题d本质上升序列>试题D：本质上升序列</h5><figure class="wp-block-image size-full"><img alt class=wp-image-1287 src=/wp-content/uploads/2022/03/image-39.png></figure><pre tabindex=0><code>s=&#39;tocyjkdzcieoiodfpbgcncsrjbhmugdnojjddhllnofawllbhfiadgdcdjstemphmnjihecoapdjjrprrqnhgccevdarufmliqijgihhfgdcmxvicfauachlifhafpdccfseflcdgjncadfclvfmadvrnaaahahndsikzssoywakgnfjjaihtniptwoulxbaeqkqhfwl&#39;
+dp=[1]*len(s)
+for i in range(len(s)):
+    for j in range(i):
+        if s[i]&gt;s[j]:
+            dp[i]+=dp[j]
+        if s[i]==s[j]:
+            dp[i]-=dp[j]
+print(sum(dp))
+</code></pre><h5 id=试题e玩具蛇>试题E：玩具蛇</h5><figure class="wp-block-image size-full"><img alt class=wp-image-1288 src=/wp-content/uploads/2022/03/image-40.png></figure><pre tabindex=0><code>nu=0
+f=[[0,1],[1,0],[-1,0],[0,-1]]
+def dfs(m,x,y):
+    global nu
+    if m==15:
+        nu+=1
+        return
+    for i in f:
+        if -1&lt;x+i[0]&lt;4 and -1&lt;y+i[1]&lt;4 and d[x+i[0]][y+i[1]]==0:
+            d[x][y]=1
+            dfs(m+1,x+i[0],y+i[1])
+            d[x][y]=0
+    
+for i in range(4):
+    for i1 in range(4):
+        d=[[0 for i1 in range(4)]for i in range(4)]
+        dfs(0,i,i1)
+print(nu)
+</code></pre><h5 id=试题f天干地支>试题F：天干地支</h5><figure class="wp-block-image size-full"><img alt class=wp-image-1286 src=/wp-content/uploads/2022/03/image-38.png></figure><pre tabindex=0><code>lst = []
+for x in range(3):
+    if x % 2 == 0:
+        for y in range(2,-1,-1):
+            lst.append((x,y))
+    else:
+        for y in range(3):
+            lst.append((x,y))
+print(lst)
+</code></pre><h5 id=试题g重复字符串>试题G：重复字符串</h5><figure class="wp-block-image size-full"><img alt class=wp-image-1289 src=/wp-content/uploads/2022/03/image-41.png></figure><pre tabindex=0><code>k=int(input())
+s=input()
+q1=0   #总修改次数
+m=len(s)//k
+if len(s)%k!=0:
+     print(&#34;1&#34;)
+else:
+     for i in range(m):   #依次历遍列
+          d={}
+          for j in range(i,len(s),m):   #依次历遍每个数
+               d[s[j]]=d.get(s[j],0)+1	#计数
+          d=list(d.items())
+          d.sort(key=lambda k:k[1])   #排序
+          q1+=k-d[-1][1]    #加上    总数减去最大重复字符数
+     print(q1)
+</code></pre><h5 id=试题h答疑>试题H：答疑</h5><figure class="wp-block-image size-full"><img alt class=wp-image-1290 src=/wp-content/uploads/2022/03/image-42.png></figure><figure class="wp-block-image size-full"><img alt class=wp-image-1292 src=/wp-content/uploads/2022/03/image-44.png></figure><h5 id=试题i补给>试题I：补给</h5><figure class="wp-block-image size-full"><img alt class=wp-image-1291 src=/wp-content/uploads/2022/03/image-43.png></figure><figure class="wp-block-image size-full"><img alt class=wp-image-1293 src=/wp-content/uploads/2022/03/image-45.png></figure><h5 id=试题j蓝跳跳>试题J：蓝跳跳</h5><figure class="wp-block-image size-full"><img alt class=wp-image-1294 src=/wp-content/uploads/2022/03/image-46.png></figure><figure class="wp-block-image size-full"><img alt class=wp-image-1295 src=/wp-content/uploads/2022/03/image-47.png></figure><p></p></div></article></main><footer class=foot><a href=/>五里雾</a></footer></body></html>

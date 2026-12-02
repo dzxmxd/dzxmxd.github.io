@@ -1,0 +1,760 @@
+<!doctype html><html lang=zh-CN><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>UE 自定义树形结构控件 · 五里雾</title><meta name=description content="如堕五里雾，一个爱设计的程序员。"><link rel=canonical href=https://dzxmxd.github.io/customwidget_directorytreeview/><link rel=stylesheet href=/css/blog.css><link rel=alternate type=application/rss+xml title=五里雾 href=https://dzxmxd.github.io/index.xml></head><body><a class=skip href=#main>跳到正文</a><header class=masthead><a class=wordmark href=/>五里雾</a><nav aria-label=主导航><a href=/>文章</a>
+<a href=/tileline/>时间线</a>
+<a href=/index.xml>RSS</a></nav></header><main id=main><article class=article><header class=intro><time datetime=2023-04-10>2023 年 04 月 10 日</time><h1>UE 自定义树形结构控件</h1><ul class=terms><li><a href=/ue5/editor/>Editor</a></li><li><a href=/ue5/>UE5</a></li></ul></header><div class=prose><h1 id=自定义树形结构控件>自定义树形结构控件</h1><blockquote><p>有时为了完成一些简单的需求，我们或许只是需要完成一些基础能力，但系统控件提供的能力又过于庞杂，又或是存在一些局限，这种时候，不可避免的要自定义 S 类控件以完成一些逻辑，笔者的需求需要提供类似于内容浏览器的功能，但需要显示的路径并不在项目路径下，也就是不在C++ Classes、Content、Engine、Plugin 目录下，因此内容浏览器不太适用，并且其功能也过于复杂，不太需要其提供的诸多功能，故而考虑自定义一控件完成此功能。</p></blockquote><blockquote><p>系统诸多控件提供的能力很完善，在可以的条件下还是推荐使用系统相关逻辑，业务密切相关的控件也很难抽象以适用于多种业务。在本文里，会模仿系统逻辑实现一个显示本地路径的树形结构，并提供一些<strong>文件夹</strong>及<strong>文件</strong>的基础操作，以及<strong>版本控制</strong>的一些逻辑。同时控件也会考虑到业务的自定义需求，提供一定的<strong>拓展</strong>能力。</p></blockquote><h1 id=一梳理>一、梳理</h1><p>首先考虑，一个基础的树形结构控件，我们要完成的有哪几部分？</p><ul><li>上方的搜索框</li><li>下方的树形列表：包括<ul><li>文件夹</li><li>文件</li></ul></li><li>右键菜单</li><li>悬浮提示</li></ul><p>大致以上几条，就完成了一个树形结构的基本功能，因此我们可以考虑将 UI 细分到每一条目（这里的条目指的是一行，可能是文件或文件夹，后同），抽象一个具体条目的数据类，可能包括文件夹与否、名称等信息。条目与实体路径、文件一致，同时考虑定义一个针对条目的 UI，其来填充其自身可完成的功能，如条目的 UI 显示、悬浮提示、图标等。外部额外使用一个组织 UI，来操作组织管理各个条目，同时在这里完成筛选功能。系统中的 TreeView 控件正是此逻辑，在自定义需要的控件时，不妨先参考系统相关逻辑，再进行设计。
+因此本文涉及以下三类：</p><ul><li>FDirectoryTreeItem：条目对应的数据类，存储条目的信息。</li><li>SDirectoryTreeItem：条目对应的样式类，用于生成一行的条目 UI。</li><li>SDirectoryTreeView：树形结构的样式类，组织树形结构生成，并完成相关功能。</li></ul><h1 id=二逻辑>二、逻辑</h1><p>这里先完成并梳理主体功能，后续再逐步添加对应功能：</p><h2 id=1fdirectorytreeitem>1.FDirectoryTreeItem</h2><p>数据类的设计如下：</p><div class=highlight><pre tabindex=0 style=background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none><code class=language-CPP data-lang=CPP><span style=display:flex><span><span style=color:#cf222e>class</span> <span style=color:#1f2328>FDirectoryTreeItem</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span><span style=color:#cf222e>public</span><span style=color:#0550ae>:</span>
+</span></span><span style=display:flex><span>	FDirectoryTreeItem<span style=color:#1f2328>(</span><span style=color:#cf222e>const</span> FString<span style=color:#0550ae>&amp;</span> InPath<span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span>	FDirectoryTreeItem<span style=color:#1f2328>(</span><span style=color:#cf222e>const</span> FString<span style=color:#0550ae>&amp;</span> InPath<span style=color:#1f2328>,</span> TSharedPtr<span style=color:#0550ae>&lt;</span>FDirectoryTreeItem<span style=color:#0550ae>&gt;&amp;</span>InParent<span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span><span style=color:#cf222e>public</span><span style=color:#0550ae>:</span>
+</span></span><span style=display:flex><span>	FString DiskPath<span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>	FString CleanName<span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>	<span style=color:#cf222e>bool</span> bIsDirectory<span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>	TSharedPtr<span style=color:#0550ae>&lt;</span>FDirectoryTreeItem<span style=color:#0550ae>&gt;</span> Parent<span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>	TArray<span style=color:#0550ae>&lt;</span>TSharedPtr<span style=color:#0550ae>&lt;</span>FDirectoryTreeItem<span style=color:#0550ae>&gt;&gt;</span> Children<span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>};</span>
+</span></span></code></pre></div><ul><li>与实体路径一致的树形结构，首先肯定要存储一个文件路径，DiskPath 这是其与实体目录的唯一映射，后续操作也多会通过此参数来处理。</li><li>为了区分文件夹与文件，需要提供一个参数，因此使用 bIsDirectory 来确认数据类型。</li><li>在用于显示时我们只需要显示条目名称即可，因此可以存储一个 CleanName，以避免生成 UI 过程中还需要重新解析。</li><li>对于一个树形结构，每个条目还存在其父子关系，也要维护在数据类中。</li><li>这里提供了两个构造方法，一个用于根目录构造，提供路径即可，另一提供父类，联系外部共同维护好条目父子关系。</li></ul><h2 id=2-sdirectorytreeitem>2. SDirectoryTreeItem</h2><p>对于自定义 S 类，我们需要继承 SCompoundWidget 并完成相应逻辑，来完成自定义控件功能。
+需要完成的基础功能如下：</p><div class=highlight><pre tabindex=0 style=background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none><code class=language-CPP data-lang=CPP><span style=display:flex><span><span style=color:#cf222e>public</span><span style=color:#0550ae>:</span>
+</span></span><span style=display:flex><span>	SLATE_BEGIN_ARGS<span style=color:#1f2328>(</span>SDirectoryTreeItem<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>			<span style=color:#0550ae>:</span> _TreeItem<span style=color:#1f2328>(</span>TSharedPtr<span style=color:#0550ae>&lt;</span>FDirectoryTreeItem<span style=color:#0550ae>&gt;</span><span style=color:#1f2328>())</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span>		SLATE_ARGUMENT<span style=color:#1f2328>(</span>TSharedPtr<span style=color:#0550ae>&lt;</span>FDirectoryTreeItem<span style=color:#0550ae>&gt;</span><span style=color:#1f2328>,</span> TreeItem<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>	SLATE_END_ARGS<span style=color:#1f2328>()</span>
+</span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span>	<span style=color:#cf222e>void</span> Construct<span style=color:#1f2328>(</span><span style=color:#cf222e>const</span> FArguments<span style=color:#0550ae>&amp;</span> InArgs<span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span>	<span style=color:#0550ae>~</span>SDirectoryTreeItem<span style=color:#1f2328>();</span>
+</span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span><span style=color:#cf222e>private</span><span style=color:#0550ae>:</span>
+</span></span><span style=display:flex><span>	FText GetNameText<span style=color:#1f2328>()</span> <span style=color:#cf222e>const</span><span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>	TSharedPtr<span style=color:#0550ae>&lt;</span>SWidget<span style=color:#0550ae>&gt;</span> CreateIcon<span style=color:#1f2328>()</span> <span style=color:#cf222e>const</span><span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span><span style=color:#cf222e>private</span><span style=color:#0550ae>:</span>
+</span></span><span style=display:flex><span>	TWeakPtr<span style=color:#0550ae>&lt;</span>FDirectoryTreeItem<span style=color:#0550ae>&gt;</span> TreeItem<span style=color:#1f2328>;</span>
+</span></span></code></pre></div><p>自定义 Slate 控件的写法如上，可以看到，有一些奇奇怪怪的宏，正是这些宏提供了 Slate 的标准用法。</p><ul><li><p>SLATE_BEGIN_ARGS 与 SLATE_END_ARGS 包起来的这一部分是 S 类能力的核心，这两个宏，向外部提供了通过 SNew() 和 SAssignNew() 来创建控件的能力。同时将其中间的内容生成为一个 FArguments 类型的结构体，以供 Construct 时使用。</p></li><li><p>结构体的内容，由内部的其他宏来控制，包括 SLATE_ARGUMENT、SLATE_ATTRIBUTE、SLATE_EVENT、SLATE_DEFAULT_SLOT 几种，这里用到了 SLATE_ARGUMENT，可以向 FArguments 中写入指定类型的参数。因而也为我们的控件提供了使用 SNew(A).B(XXX) 的能力来为 A 控件的 B 参数传参的能力。
+这里传的参并不会直接赋值到我们定义的变量中，在 Construct 中，我们需要读取 FArguments 中的对应参数并赋值到对应属性 <code>this->TreeItem = InArgs._TreeItem;</code> 。
+其他参数后续遇到后再详解。todo：或许此处该引用一篇详解 slate 的文章。</p></li><li><p>Construct 是处理上文中使用 Slate 宏定义参数并生成控件 UI 的位置。在这里，需要取出入参 FArguments 中的相关参数并赋值到类的成员变量，绑定相关事件回调，再通过 <code>this->ChildSlot</code> 方式完成 UI 样式的构建。</p></li><li><p>GetNameText 与 CreateIcon 为生成 UI 的功能方法。</p></li><li><p>TreeItem 用来引用 UI 样式对应的数据类，以提供条目单独刷新等能力。</p></li></ul><p>实现如下：</p><div class=highlight><pre tabindex=0 style=background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none><code class=language-CPP data-lang=CPP><span style=display:flex><span><span style=color:#cf222e>void</span> SDirectoryTreeItem<span style=color:#0550ae>::</span>Construct<span style=color:#1f2328>(</span><span style=color:#cf222e>const</span> FArguments<span style=color:#0550ae>&amp;</span> InArgs<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>	<span style=color:#cf222e>this</span><span style=color:#0550ae>-&gt;</span>TreeItem <span style=color:#0550ae>=</span> InArgs<span style=color:#1f2328>.</span>_TreeItem<span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>	<span style=color:#cf222e>const</span> FSlateBrush<span style=color:#0550ae>*</span> IconBrush <span style=color:#0550ae>=</span> FAppStyle<span style=color:#0550ae>::</span>GetBrush<span style=color:#1f2328>(</span><span style=color:#0a3069>&#34;ContentBrowser.AssetTreeFolderOpen&#34;</span><span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span>	<span style=color:#cf222e>const</span> <span style=color:#cf222e>float</span> IconOverlaySize <span style=color:#0550ae>=</span> IconBrush<span style=color:#0550ae>-&gt;</span>ImageSize<span style=color:#1f2328>.</span>X <span style=color:#0550ae>*</span> <span style=color:#0550ae>0.6f</span><span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span>	<span style=color:#cf222e>this</span><span style=color:#0550ae>-&gt;</span>ChildSlot
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>[</span>
+</span></span><span style=display:flex><span>		SNew<span style=color:#1f2328>(</span>SBox<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>.</span>WidthOverride<span style=color:#1f2328>(</span><span style=color:#0550ae>200.0f</span><span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>[</span>
+</span></span><span style=display:flex><span>			SNew<span style=color:#1f2328>(</span>SHorizontalBox<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>			<span style=color:#0550ae>+</span> SHorizontalBox<span style=color:#0550ae>::</span>Slot<span style=color:#1f2328>()</span>
+</span></span><span style=display:flex><span>			  <span style=color:#1f2328>.</span>VAlign<span style=color:#1f2328>(</span>VAlign_Center<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>			  <span style=color:#1f2328>.</span>AutoWidth<span style=color:#1f2328>()</span>
+</span></span><span style=display:flex><span>			  <span style=color:#1f2328>.</span>Padding<span style=color:#1f2328>(</span><span style=color:#0550ae>0</span><span style=color:#1f2328>,</span> <span style=color:#0550ae>0</span><span style=color:#1f2328>,</span> <span style=color:#0550ae>4</span><span style=color:#1f2328>,</span> <span style=color:#0550ae>0</span><span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>			<span style=color:#1f2328>[</span>
+</span></span><span style=display:flex><span>				SNew<span style=color:#1f2328>(</span>SOverlay<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>				<span style=color:#0550ae>+</span> SOverlay<span style=color:#0550ae>::</span>Slot<span style=color:#1f2328>()</span>
+</span></span><span style=display:flex><span>				<span style=color:#1f2328>[</span>
+</span></span><span style=display:flex><span>					<span style=color:#cf222e>this</span><span style=color:#0550ae>-&gt;</span>CreateIcon<span style=color:#1f2328>().</span>ToSharedRef<span style=color:#1f2328>()</span>
+</span></span><span style=display:flex><span>				<span style=color:#1f2328>]</span>
+</span></span><span style=display:flex><span>			<span style=color:#1f2328>]</span>
+</span></span><span style=display:flex><span>			<span style=color:#0550ae>+</span> SHorizontalBox<span style=color:#0550ae>::</span>Slot<span style=color:#1f2328>()</span>
+</span></span><span style=display:flex><span>			  <span style=color:#1f2328>.</span>VAlign<span style=color:#1f2328>(</span>VAlign_Center<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>			  <span style=color:#1f2328>.</span>AutoWidth<span style=color:#1f2328>()</span>
+</span></span><span style=display:flex><span>			<span style=color:#1f2328>[</span>
+</span></span><span style=display:flex><span>				SNew<span style=color:#1f2328>(</span>SInlineEditableTextBlock<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>				<span style=color:#1f2328>.</span>Text<span style=color:#1f2328>(</span><span style=color:#cf222e>this</span><span style=color:#1f2328>,</span> <span style=color:#0550ae>&amp;</span>SDirectoryTreeItem<span style=color:#0550ae>::</span>GetNameText<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>			<span style=color:#1f2328>]</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>]</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>];</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span>SDirectoryTreeItem<span style=color:#0550ae>::~</span>SDirectoryTreeItem<span style=color:#1f2328>()</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span>FText SDirectoryTreeItem<span style=color:#0550ae>::</span>GetNameText<span style=color:#1f2328>()</span> <span style=color:#cf222e>const</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>	<span style=color:#cf222e>if</span> <span style=color:#1f2328>(</span>TSharedPtr<span style=color:#0550ae>&lt;</span>FDirectoryTreeItem<span style=color:#0550ae>&gt;</span> TreeItemPin <span style=color:#0550ae>=</span> <span style=color:#cf222e>this</span><span style=color:#0550ae>-&gt;</span>TreeItem<span style=color:#1f2328>.</span>Pin<span style=color:#1f2328>())</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>		<span style=color:#cf222e>return</span> FText<span style=color:#0550ae>::</span>FromString<span style=color:#1f2328>(</span>TreeItemPin<span style=color:#0550ae>-&gt;</span>CleanName<span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>	<span style=color:#cf222e>return</span> <span style=color:#6639ba>FText</span><span style=color:#1f2328>();</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span>TSharedPtr<span style=color:#0550ae>&lt;</span>SWidget<span style=color:#0550ae>&gt;</span> SDirectoryTreeItem<span style=color:#0550ae>::</span>CreateIcon<span style=color:#1f2328>()</span> <span style=color:#cf222e>const</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>	FSlateColor IconColor <span style=color:#0550ae>=</span> FSlateColor<span style=color:#0550ae>::</span>UseForeground<span style=color:#1f2328>();</span>
+</span></span><span style=display:flex><span>	<span style=color:#cf222e>const</span> FSlateBrush<span style=color:#0550ae>*</span> Brush <span style=color:#0550ae>=</span> FAppStyle<span style=color:#0550ae>::</span>GetBrush<span style=color:#1f2328>(</span><span style=color:#cf222e>this</span><span style=color:#0550ae>-&gt;</span>TreeItem<span style=color:#1f2328>.</span>Pin<span style=color:#1f2328>()</span><span style=color:#0550ae>-&gt;</span>bIsDirectory
+</span></span><span style=display:flex><span>		                                               <span style=color:#0550ae>?</span> <span style=color:#0a3069>&#34;ContentBrowser.AssetTreeFolderOpen&#34;</span>
+</span></span><span style=display:flex><span>		                                               <span style=color:#0550ae>:</span> <span style=color:#0a3069>&#34;ContentBrowser.ColumnViewAssetIcon&#34;</span><span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span>	<span style=color:#cf222e>return</span> <span style=color:#6639ba>SNew</span><span style=color:#1f2328>(</span>SImage<span style=color:#1f2328>).</span>Image<span style=color:#1f2328>(</span>Brush<span style=color:#1f2328>).</span>ColorAndOpacity<span style=color:#1f2328>(</span>IconColor<span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>}</span>
+</span></span></code></pre></div><h2 id=3-sdirectorytreeview>3. SDirectoryTreeView</h2><div class=highlight><pre tabindex=0 style=background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none><code class=language-CPP data-lang=CPP><span style=display:flex><span><span style=color:#cf222e>class</span> <span style=color:#1f2328>FDirectoryTreeItem</span><span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span><span style=color:#cf222e>typedef</span> TSharedPtr<span style=color:#0550ae>&lt;</span>FDirectoryTreeItem<span style=color:#0550ae>&gt;</span> FDirTreeInstanceItem<span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span><span style=color:#cf222e>typedef</span> TWeakPtr<span style=color:#0550ae>&lt;</span>FDirectoryTreeItem<span style=color:#0550ae>&gt;</span> FDirTreeWeakInstanceItem<span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span><span style=color:#cf222e>typedef</span> STreeView<span style=color:#0550ae>&lt;</span>FDirTreeInstanceItem<span style=color:#0550ae>&gt;</span> SDirTreeViewPtr<span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span><span style=color:#cf222e>class</span> <span style=color:#1f2328>DIRECTORYTREEVIEWEDITOR_API</span> <span style=color:#900;font-weight:700>SDirectoryTreeView</span> <span style=color:#1f2328>:</span> <span style=color:#cf222e>public</span> SCompoundWidget
+</span></span><span style=display:flex><span><span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span><span style=color:#cf222e>public</span><span style=color:#0550ae>:</span>
+</span></span><span style=display:flex><span>	SLATE_BEGIN_ARGS<span style=color:#1f2328>(</span>SDirectoryTreeView<span style=color:#1f2328>)</span> <span style=color:#0550ae>:</span>
+</span></span><span style=display:flex><span>			_RootPath<span style=color:#1f2328>(</span><span style=color:#0a3069>&#34;&#34;</span><span style=color:#1f2328>),</span>
+</span></span><span style=display:flex><span>			_SelectionMode<span style=color:#1f2328>(</span>ESelectionMode<span style=color:#0550ae>::</span>Single<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>			<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>			<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>	
+</span></span><span style=display:flex><span>	<span style=color:#57606a>/* 依赖的物理根路径 */</span>
+</span></span><span style=display:flex><span>	SLATE_ARGUMENT<span style=color:#1f2328>(</span>FString<span style=color:#1f2328>,</span> RootPath<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>	
+</span></span><span style=display:flex><span>	<span style=color:#57606a>/* 节点如何被选中 */</span>
+</span></span><span style=display:flex><span>	SLATE_ATTRIBUTE<span style=color:#1f2328>(</span>ESelectionMode<span style=color:#0550ae>::</span>Type<span style=color:#1f2328>,</span> SelectionMode<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>	
+</span></span><span style=display:flex><span>	SLATE_END_ARGS<span style=color:#1f2328>()</span>
+</span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span><span style=color:#cf222e>public</span><span style=color:#0550ae>:</span>
+</span></span><span style=display:flex><span>	<span style=color:#cf222e>virtual</span> <span style=color:#cf222e>void</span> Construct<span style=color:#1f2328>(</span><span style=color:#cf222e>const</span> FArguments<span style=color:#0550ae>&amp;</span> InArgs<span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span>	<span style=color:#cf222e>virtual</span> <span style=color:#0550ae>~</span>SDirectoryTreeView<span style=color:#1f2328>()</span> <span style=color:#cf222e>override</span><span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span><span style=color:#cf222e>private</span><span style=color:#0550ae>:</span>
+</span></span><span style=display:flex><span>	<span style=color:#57606a>/* 获取合法的物理路径 */</span>
+</span></span><span style=display:flex><span>	FString GetLegalPath<span style=color:#1f2328>(</span><span style=color:#cf222e>const</span> FString<span style=color:#0550ae>&amp;</span> InRootPath<span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span>	
+</span></span><span style=display:flex><span>	<span style=color:#57606a>/* 根据根目录路径初始化树形节点 */</span>
+</span></span><span style=display:flex><span>	<span style=color:#cf222e>void</span> <span style=color:#6639ba>InitTreeView</span><span style=color:#1f2328>(</span><span style=color:#cf222e>const</span> FString<span style=color:#0550ae>&amp;</span> InRootPath<span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span>	
+</span></span><span style=display:flex><span>	<span style=color:#57606a>/* 递归的构造树形结构 */</span>
+</span></span><span style=display:flex><span>	<span style=color:#cf222e>void</span> <span style=color:#6639ba>ConstructChildrenRecursively</span><span style=color:#1f2328>(</span>FDirTreeInstanceItem TreeItem<span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span>	
+</span></span><span style=display:flex><span>	<span style=color:#57606a>/* 具体创建 TreeItem UI 的函数 */</span>
+</span></span><span style=display:flex><span>	TSharedRef<span style=color:#0550ae>&lt;</span>ITableRow<span style=color:#0550ae>&gt;</span> GenerateTreeRow<span style=color:#1f2328>(</span>FDirTreeInstanceItem TreeItem<span style=color:#1f2328>,</span> <span style=color:#cf222e>const</span> TSharedRef<span style=color:#0550ae>&lt;</span>STableViewBase<span style=color:#0550ae>&gt;&amp;</span> OwnerTable<span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span>	
+</span></span><span style=display:flex><span>	<span style=color:#57606a>/* 获取某个节点的子节点信息 */</span>
+</span></span><span style=display:flex><span>	<span style=color:#cf222e>void</span> <span style=color:#6639ba>GetChildrenForTree</span><span style=color:#1f2328>(</span>FDirTreeInstanceItem TreeItem<span style=color:#1f2328>,</span> TArray<span style=color:#0550ae>&lt;</span> FDirTreeInstanceItem <span style=color:#0550ae>&gt;&amp;</span> OutChildren<span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span><span style=color:#cf222e>private</span><span style=color:#0550ae>:</span>
+</span></span><span style=display:flex><span>	TSharedPtr<span style=color:#0550ae>&lt;</span>SDirTreeViewPtr<span style=color:#0550ae>&gt;</span> TreeViewPtr<span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>	TArray<span style=color:#0550ae>&lt;</span>FDirTreeInstanceItem<span style=color:#0550ae>&gt;</span> TreeRootItems<span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>	FString CurrentRootPath<span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>};</span>
+</span></span></code></pre></div><ul><li>CurrentRootPath 存储树形结构根节点路径，生成此路径下文件夹及文件的树形结构。通过 SLATE_ARGUMENT 声明的参数在生成控件时传参，并在 Construct 中赋值。</li><li>TreeViewPtr 实际的生成的控件，这里我们使用系统提供的 STreeView 树形控件来完成我们的功能。</li><li>使用 InitTreeView 来初始化 UI 控件，调用 ConstructChildrenRecursively 递归遍历 RootPath 下所有文件夹及文件，创建对应节点，并维护构造各个节点关系，构造树形结构。</li><li>GenerateTreeRow 方法是系统的 STreeView 控件的事件代理，会在生成子条目时调用，需要在此处完成生成一行树形结构 UI 的逻辑，并完成相应节点。</li><li>GetChildrenForTree 是获取一个节点的子节点时的事件代理，会在例如展开文件夹时调用，也正是为了完成此方法，所以我们需要维护好各个条目的父子关系。</li><li>Construct 与上述一致，仍是取出 FArguments 中参数并赋值到类的成员变量的位置，并且会通过<code>this->ChildSlot</code> 方式完成 UI 样式的构建。STreeView 里的 SelectionMode 这里可以指定可以选中的形式，如可多选、不可选中等等，本文中为方便测试，采用只能单选来处理。</li></ul><div class=highlight><pre tabindex=0 style=background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none><code class=language-CPP data-lang=CPP><span style=display:flex><span><span style=color:#cf222e>void</span> SDirectoryTreeView<span style=color:#0550ae>::</span>Construct<span style=color:#1f2328>(</span><span style=color:#cf222e>const</span> FArguments<span style=color:#0550ae>&amp;</span> InArgs<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>	<span style=color:#cf222e>this</span><span style=color:#0550ae>-&gt;</span>CurrentRootPath <span style=color:#0550ae>=</span> <span style=color:#cf222e>this</span><span style=color:#0550ae>-&gt;</span>GetLegalPath<span style=color:#1f2328>(</span>InArgs<span style=color:#1f2328>.</span>_RootPath<span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span>	<span style=color:#cf222e>this</span><span style=color:#0550ae>-&gt;</span>InitTreeView<span style=color:#1f2328>(</span><span style=color:#cf222e>this</span><span style=color:#0550ae>-&gt;</span>CurrentRootPath<span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span>	SAssignNew<span style=color:#1f2328>(</span><span style=color:#cf222e>this</span><span style=color:#0550ae>-&gt;</span>TreeViewPtr<span style=color:#1f2328>,</span> SDirTreeViewPtr<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>.</span>TreeItemsSource<span style=color:#1f2328>(</span><span style=color:#0550ae>&amp;</span><span style=color:#cf222e>this</span><span style=color:#0550ae>-&gt;</span>TreeRootItems<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>.</span>ClearSelectionOnClick<span style=color:#1f2328>(</span><span style=color:#6639ba>false</span><span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>.</span>SelectionMode<span style=color:#1f2328>(</span>InArgs<span style=color:#1f2328>.</span>_SelectionMode<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>.</span>HighlightParentNodesForSelection<span style=color:#1f2328>(</span><span style=color:#6639ba>true</span><span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>.</span>OnGenerateRow<span style=color:#1f2328>(</span><span style=color:#cf222e>this</span><span style=color:#1f2328>,</span> <span style=color:#0550ae>&amp;</span>SDirectoryTreeView<span style=color:#0550ae>::</span>GenerateTreeRow<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>.</span>OnGetChildren<span style=color:#1f2328>(</span><span style=color:#cf222e>this</span><span style=color:#1f2328>,</span> <span style=color:#0550ae>&amp;</span>SDirectoryTreeView<span style=color:#0550ae>::</span>GetChildrenForTree<span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span>	<span style=color:#cf222e>this</span><span style=color:#0550ae>-&gt;</span>ChildSlot
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>[</span>
+</span></span><span style=display:flex><span>		SNew<span style=color:#1f2328>(</span>SVerticalBox<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>		<span style=color:#0550ae>+</span> SVerticalBox<span style=color:#0550ae>::</span>Slot<span style=color:#1f2328>()</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>.</span>AutoHeight<span style=color:#1f2328>()</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>[</span>
+</span></span><span style=display:flex><span>			SNew<span style=color:#1f2328>(</span>SSearchBox<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>				<span style=color:#1f2328>.</span>ToolTipText<span style=color:#1f2328>(</span>LOCTEXT<span style=color:#1f2328>(</span><span style=color:#0a3069>&#34;FilterSearchToolTip&#34;</span><span style=color:#1f2328>,</span> <span style=color:#0a3069>&#34;Type here to search file&#34;</span><span style=color:#1f2328>))</span>
+</span></span><span style=display:flex><span>				<span style=color:#1f2328>.</span>HintText<span style=color:#1f2328>(</span>LOCTEXT<span style=color:#1f2328>(</span><span style=color:#0a3069>&#34;FilterSearchHint&#34;</span><span style=color:#1f2328>,</span> <span style=color:#0a3069>&#34;Search File&#34;</span><span style=color:#1f2328>))</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>]</span>
+</span></span><span style=display:flex><span>		<span style=color:#0550ae>+</span> SVerticalBox<span style=color:#0550ae>::</span>Slot<span style=color:#1f2328>()</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>[</span>
+</span></span><span style=display:flex><span>			<span style=color:#cf222e>this</span><span style=color:#0550ae>-&gt;</span>TreeViewPtr<span style=color:#1f2328>.</span>ToSharedRef<span style=color:#1f2328>()</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>]</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>];</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span>FString SDirectoryTreeView<span style=color:#0550ae>::</span>GetLegalPath<span style=color:#1f2328>(</span><span style=color:#cf222e>const</span> FString<span style=color:#0550ae>&amp;</span> InRootPath<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>	<span style=color:#cf222e>if</span> <span style=color:#1f2328>(</span>InRootPath<span style=color:#1f2328>.</span>IsEmpty<span style=color:#1f2328>())</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>		<span style=color:#cf222e>return</span> FPaths<span style=color:#0550ae>::</span>ProjectContentDir<span style=color:#1f2328>();</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>	FString Result <span style=color:#0550ae>=</span> InRootPath<span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>	Result <span style=color:#0550ae>=</span> Result<span style=color:#1f2328>.</span>Replace<span style=color:#1f2328>(</span>TEXT<span style=color:#1f2328>(</span><span style=color:#0a3069>&#34;</span><span style=color:#0a3069>\\</span><span style=color:#0a3069>&#34;</span><span style=color:#1f2328>),</span> TEXT<span style=color:#1f2328>(</span><span style=color:#0a3069>&#34;/&#34;</span><span style=color:#1f2328>));</span>
+</span></span><span style=display:flex><span>	Result<span style=color:#1f2328>.</span>RemoveFromEnd<span style=color:#1f2328>(</span><span style=color:#0a3069>&#34;/&#34;</span><span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span>	<span style=color:#cf222e>return</span> Result<span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span><span style=color:#cf222e>void</span> SDirectoryTreeView<span style=color:#0550ae>::</span>InitTreeView<span style=color:#1f2328>(</span><span style=color:#cf222e>const</span> FString<span style=color:#0550ae>&amp;</span> InRootPath<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>	FDirTreeInstanceItem Root <span style=color:#0550ae>=</span> FDirTreeInstanceItem<span style=color:#1f2328>(</span><span style=color:#cf222e>new</span> FDirectoryTreeItem<span style=color:#1f2328>(</span>InRootPath<span style=color:#1f2328>));</span>
+</span></span><span style=display:flex><span>	<span style=color:#cf222e>this</span><span style=color:#0550ae>-&gt;</span>TreeRootItems<span style=color:#1f2328>.</span>Add<span style=color:#1f2328>(</span>Root<span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span>	<span style=color:#cf222e>this</span><span style=color:#0550ae>-&gt;</span>ConstructChildrenRecursively<span style=color:#1f2328>(</span>Root<span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span><span style=color:#cf222e>void</span> SDirectoryTreeView<span style=color:#0550ae>::</span>ConstructChildrenRecursively<span style=color:#1f2328>(</span>FDirTreeInstanceItem TreeItem<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>	<span style=color:#cf222e>if</span> <span style=color:#1f2328>(</span>TreeItem<span style=color:#1f2328>.</span>IsValid<span style=color:#1f2328>())</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>		TArray<span style=color:#0550ae>&lt;</span>FString<span style=color:#0550ae>&gt;</span> FindedFiles<span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>		FString SearchFile <span style=color:#0550ae>=</span> TreeItem<span style=color:#0550ae>-&gt;</span>DiskPath <span style=color:#0550ae>+</span> <span style=color:#0a3069>&#34;/*.*&#34;</span><span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>		IFileManager<span style=color:#0550ae>::</span>Get<span style=color:#1f2328>().</span>FindFiles<span style=color:#1f2328>(</span>FindedFiles<span style=color:#1f2328>,</span> <span style=color:#0550ae>*</span>SearchFile<span style=color:#1f2328>,</span> <span style=color:#6639ba>true</span><span style=color:#1f2328>,</span> <span style=color:#6639ba>true</span><span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span>		<span style=color:#cf222e>for</span> <span style=color:#1f2328>(</span><span style=color:#cf222e>auto</span><span style=color:#0550ae>&amp;</span> <span style=color:#900;font-weight:700>Element</span> <span style=color:#1f2328>:</span> FindedFiles<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>			FString FullPath <span style=color:#0550ae>=</span> TreeItem<span style=color:#0550ae>-&gt;</span>DiskPath <span style=color:#0550ae>+</span> <span style=color:#0a3069>&#34;/&#34;</span> <span style=color:#0550ae>+</span> Element<span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>			FDirTreeInstanceItem Child <span style=color:#0550ae>=</span> FDirTreeInstanceItem<span style=color:#1f2328>(</span><span style=color:#cf222e>new</span> FDirectoryTreeItem<span style=color:#1f2328>(</span>FullPath<span style=color:#1f2328>,</span> TreeItem<span style=color:#1f2328>));</span>
+</span></span><span style=display:flex><span>			TreeItem<span style=color:#0550ae>-&gt;</span>Children<span style=color:#1f2328>.</span>Add<span style=color:#1f2328>(</span>Child<span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span>			<span style=color:#cf222e>if</span> <span style=color:#1f2328>(</span>Child<span style=color:#0550ae>-&gt;</span>bIsDirectory<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>			<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>				<span style=color:#cf222e>this</span><span style=color:#0550ae>-&gt;</span>ConstructChildrenRecursively<span style=color:#1f2328>(</span>Child<span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span>			<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span>TSharedRef<span style=color:#0550ae>&lt;</span>ITableRow<span style=color:#0550ae>&gt;</span> SDirectoryTreeView<span style=color:#0550ae>::</span>GenerateTreeRow<span style=color:#1f2328>(</span>FDirTreeInstanceItem TreeItem<span style=color:#1f2328>,</span>
+</span></span><span style=display:flex><span>                                                          <span style=color:#cf222e>const</span> TSharedRef<span style=color:#0550ae>&lt;</span>STableViewBase<span style=color:#0550ae>&gt;&amp;</span> OwnerTable<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>	check<span style=color:#1f2328>(</span>TreeItem<span style=color:#1f2328>.</span>IsValid<span style=color:#1f2328>());</span>
+</span></span><span style=display:flex><span>	<span style=color:#cf222e>return</span>
+</span></span><span style=display:flex><span>		<span style=color:#6639ba>SNew</span><span style=color:#1f2328>(</span>STableRow<span style=color:#0550ae>&lt;</span>FDirTreeInstanceItem<span style=color:#0550ae>&gt;</span><span style=color:#1f2328>,</span> OwnerTable<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>[</span>
+</span></span><span style=display:flex><span>			SNew<span style=color:#1f2328>(</span>SDirectoryTreeItem<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>			<span style=color:#1f2328>.</span>TreeItem<span style=color:#1f2328>(</span>TreeItem<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>];</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span><span style=color:#cf222e>void</span> SDirectoryTreeView<span style=color:#0550ae>::</span>GetChildrenForTree<span style=color:#1f2328>(</span>FDirTreeInstanceItem TreeItem<span style=color:#1f2328>,</span> TArray<span style=color:#0550ae>&lt;</span>FDirTreeInstanceItem<span style=color:#0550ae>&gt;&amp;</span> OutChildren<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>	<span style=color:#57606a>//获取TreeItem的子节点信息
+</span></span></span><span style=display:flex><span>	<span style=color:#cf222e>if</span> <span style=color:#1f2328>(</span>TreeItem<span style=color:#1f2328>.</span>IsValid<span style=color:#1f2328>())</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>		OutChildren <span style=color:#0550ae>=</span> TreeItem<span style=color:#0550ae>-&gt;</span>Children<span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>}</span>
+</span></span></code></pre></div><h1 id=三补充逻辑>三、补充逻辑</h1><p>完成上述功能后，一个基础的树形结构目录就已经完成了，如下图：
+<a href=/wp-content/uploads/2023/04/2023-07-27-10-09-20.png><img src=/wp-content/uploads/2023/04/2023-07-27-10-09-20.png alt></a>
+然而这只是完成了 UI 的构建与显示，有很多功能还没有完善，例如上方的搜索框、文件的操作、版本控制的逻辑等等，笔者会在后文中逐个梳理添加。</p><h2 id=1-搜索框筛选框>1. 搜索框(筛选框)</h2><p>搜索框的 UI 在上述代码中以及包含了，也就是</p><div class=highlight><pre tabindex=0 style=background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none><code class=language-CPP data-lang=CPP><span style=display:flex><span>        SNew<span style=color:#1f2328>(</span>SSearchBox<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>            <span style=color:#1f2328>.</span>ToolTipText<span style=color:#1f2328>(</span>LOCTEXT<span style=color:#1f2328>(</span><span style=color:#0a3069>&#34;FilterSearchToolTip&#34;</span><span style=color:#1f2328>,</span> <span style=color:#0a3069>&#34;Type here to search file&#34;</span><span style=color:#1f2328>))</span>
+</span></span><span style=display:flex><span>            <span style=color:#1f2328>.</span>HintText<span style=color:#1f2328>(</span>LOCTEXT<span style=color:#1f2328>(</span><span style=color:#0a3069>&#34;FilterSearchHint&#34;</span><span style=color:#1f2328>,</span> <span style=color:#0a3069>&#34;Search File&#34;</span><span style=color:#1f2328>))</span>
+</span></span></code></pre></div><p>这里已经创建了 SSearchBox，再添加筛选逻辑即可完成相应功能。
+首先对 SSearchBox 的 OnTextChanged 事件绑定回调方法，这里也可以使用 OnTextCommitted，Committed 会在按下 Enter 时回调，Changed 则是每次输入均会回调。FOnTextChanged 代理包含一个参数 FText，因此我们定义一个回调时的处理方法 OnFilterTextChanged 并绑定</p><div class=highlight><pre tabindex=0 style=background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none><code class=language-CPP data-lang=CPP><span style=display:flex><span>SNew<span style=color:#1f2328>(</span>SSearchBox<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>    <span style=color:#1f2328>.</span>ToolTipText<span style=color:#1f2328>(</span>LOCTEXT<span style=color:#1f2328>(</span><span style=color:#0a3069>&#34;FilterSearchToolTip&#34;</span><span style=color:#1f2328>,</span> <span style=color:#0a3069>&#34;Type here to search file&#34;</span><span style=color:#1f2328>))</span>
+</span></span><span style=display:flex><span>    <span style=color:#1f2328>.</span>HintText<span style=color:#1f2328>(</span>LOCTEXT<span style=color:#1f2328>(</span><span style=color:#0a3069>&#34;FilterSearchHint&#34;</span><span style=color:#1f2328>,</span> <span style=color:#0a3069>&#34;Search File&#34;</span><span style=color:#1f2328>))</span>
+</span></span><span style=display:flex><span>    <span style=color:#1f2328>.</span>OnTextChanged<span style=color:#1f2328>(</span><span style=color:#cf222e>this</span><span style=color:#1f2328>,</span> <span style=color:#0550ae>&amp;</span>SDirTreeView<span style=color:#0550ae>::</span>OnFilterTextChanged<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span><span style=color:#cf222e>void</span> SDirectoryTreeView<span style=color:#0550ae>::</span>OnFilterTextChanged<span style=color:#1f2328>(</span><span style=color:#cf222e>const</span> FText<span style=color:#0550ae>&amp;</span> InFilterText<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>}</span>
+</span></span></code></pre></div><p>方法中，如何实现筛选逻辑呢？当输入内容发生改变时，我们需要使用输入的文字，过滤掉不需要的节点，然后重新生成 UI，STreeView 的 RequestTreeRefresh 可以完成 UI 刷新的工作，因此我们完成条目数据的组织即可，逻辑如下：</p><div class=highlight><pre tabindex=0 style=background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none><code class=language-CPP data-lang=CPP><span style=display:flex><span><span style=color:#cf222e>void</span> SDirectoryTreeView<span style=color:#0550ae>::</span>RebuildDirTreeView<span style=color:#1f2328>()</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>	<span style=color:#cf222e>this</span><span style=color:#0550ae>-&gt;</span>TreeRootItems<span style=color:#1f2328>.</span>Empty<span style=color:#1f2328>();</span>
+</span></span><span style=display:flex><span>	<span style=color:#cf222e>this</span><span style=color:#0550ae>-&gt;</span>InitTreeView<span style=color:#1f2328>(</span>CurrentRootPath<span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span>	<span style=color:#cf222e>this</span><span style=color:#0550ae>-&gt;</span>TreeViewPtr<span style=color:#0550ae>-&gt;</span>RequestTreeRefresh<span style=color:#1f2328>();</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span><span style=color:#cf222e>void</span> SDirectoryTreeView<span style=color:#0550ae>::</span>ConstructTreeByFilterText<span style=color:#1f2328>(</span>FString DiskPath<span style=color:#1f2328>,</span> <span style=color:#cf222e>const</span> FText<span style=color:#0550ae>&amp;</span> InFilterText<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>	TArray<span style=color:#0550ae>&lt;</span>FString<span style=color:#0550ae>&gt;</span> FindedFiles<span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>	FString SearchFile <span style=color:#0550ae>=</span> DiskPath <span style=color:#0550ae>+</span> <span style=color:#0a3069>&#34;/*.*&#34;</span><span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>	IFileManager<span style=color:#0550ae>::</span>Get<span style=color:#1f2328>().</span>FindFiles<span style=color:#1f2328>(</span>FindedFiles<span style=color:#1f2328>,</span> <span style=color:#0550ae>*</span>SearchFile<span style=color:#1f2328>,</span> <span style=color:#6639ba>true</span><span style=color:#1f2328>,</span> <span style=color:#6639ba>true</span><span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span>	<span style=color:#cf222e>for</span> <span style=color:#1f2328>(</span><span style=color:#cf222e>auto</span><span style=color:#0550ae>&amp;</span> <span style=color:#900;font-weight:700>Element</span> <span style=color:#1f2328>:</span> FindedFiles<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>		FString ItemPath <span style=color:#0550ae>=</span> DiskPath <span style=color:#0550ae>+</span> <span style=color:#0a3069>&#34;/&#34;</span> <span style=color:#0550ae>+</span> Element<span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>		FDirTreeInstanceItem Child <span style=color:#0550ae>=</span> FDirTreeInstanceItem<span style=color:#1f2328>(</span><span style=color:#cf222e>new</span> FDirectoryTreeItem<span style=color:#1f2328>(</span>ItemPath<span style=color:#1f2328>));</span>
+</span></span><span style=display:flex><span>		<span style=color:#cf222e>if</span> <span style=color:#1f2328>(</span>Child<span style=color:#0550ae>-&gt;</span>bIsDirectory<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>			<span style=color:#cf222e>this</span><span style=color:#0550ae>-&gt;</span>ConstructTreeByFilterText<span style=color:#1f2328>(</span>ItemPath<span style=color:#1f2328>,</span> InFilterText<span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span>			<span style=color:#cf222e>continue</span><span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>		<span style=color:#cf222e>if</span> <span style=color:#1f2328>(</span><span style=color:#0550ae>!</span>Child<span style=color:#0550ae>-&gt;</span>bIsDirectory <span style=color:#0550ae>&amp;&amp;</span> Element<span style=color:#1f2328>.</span>Contains<span style=color:#1f2328>(</span>InFilterText<span style=color:#1f2328>.</span>ToString<span style=color:#1f2328>()))</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>			<span style=color:#cf222e>this</span><span style=color:#0550ae>-&gt;</span>TreeRootItems<span style=color:#1f2328>.</span>Add<span style=color:#1f2328>(</span>Child<span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span><span style=color:#cf222e>void</span> SDirectoryTreeView<span style=color:#0550ae>::</span>OnFilterTextChanged<span style=color:#1f2328>(</span><span style=color:#cf222e>const</span> FText<span style=color:#0550ae>&amp;</span> InFilterText<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>	<span style=color:#cf222e>if</span> <span style=color:#1f2328>(</span>InFilterText<span style=color:#1f2328>.</span>IsEmpty<span style=color:#1f2328>())</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>		<span style=color:#cf222e>this</span><span style=color:#0550ae>-&gt;</span>RebuildDirTreeView<span style=color:#1f2328>();</span>
+</span></span><span style=display:flex><span>		<span style=color:#cf222e>return</span> <span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>	<span style=color:#cf222e>this</span><span style=color:#0550ae>-&gt;</span>TreeRootItems<span style=color:#1f2328>.</span>Empty<span style=color:#1f2328>();</span>
+</span></span><span style=display:flex><span>	<span style=color:#cf222e>this</span><span style=color:#0550ae>-&gt;</span>ConstructTreeByFilterText<span style=color:#1f2328>(</span>CurrentRootPath<span style=color:#1f2328>,</span> InFilterText<span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span>	<span style=color:#cf222e>this</span><span style=color:#0550ae>-&gt;</span>TreeViewPtr<span style=color:#0550ae>-&gt;</span>RequestTreeRefresh<span style=color:#1f2328>();</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>}</span>
+</span></span></code></pre></div><p>RebuildDirTreeView 方法是重建根目录下所有节点的方法，这里在删除输入的所有内容的时候会触发，考虑到后续拓展，提到一个方法中。
+在 OnFilterTextChanged 回调方法中，我们调用了 ConstructTreeByFilterText 方法，这个方法与上文中的 ConstructChildrenRecursively 逻辑基本一致，只是会避开目录条目的创建，并且在文件条目创建的时候会过滤掉不包含所输入字符的条目，最终调用 STreeView 的 RequestTreeRefresh 刷新 UI，通过这里的逻辑，也就完成了筛选框的功能。
+表现如下，过滤掉文件夹，并且筛选匹配输入的文件条目：
+<a href=/wp-content/uploads/2023/04/2023-07-28-13-48-37.png><img src=/wp-content/uploads/2023/04/2023-07-28-13-48-37.png alt></a>
+<a href=/wp-content/uploads/2023/04/2023-07-28-13-48-53.png><img src=/wp-content/uploads/2023/04/2023-07-28-13-48-53.png alt></a></p><h2 id=2-双击逻辑>2. 双击逻辑</h2><p>单击双击逻辑及各类回调类逻辑较为简单，在 STreeView 的回调中绑定回调事件，完成处理逻辑即可，如笔者这里给文件夹的双击添加了展开与折叠文件夹的逻辑：</p><div class=highlight><pre tabindex=0 style=background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none><code class=language-CPP data-lang=CPP><span style=display:flex><span>	SAssignNew<span style=color:#1f2328>(</span><span style=color:#cf222e>this</span><span style=color:#0550ae>-&gt;</span>TreeViewPtr<span style=color:#1f2328>,</span> SDirTreeViewPtr<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>.</span>TreeItemsSource<span style=color:#1f2328>(</span><span style=color:#0550ae>&amp;</span><span style=color:#cf222e>this</span><span style=color:#0550ae>-&gt;</span>TreeRootItems<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>.</span>ClearSelectionOnClick<span style=color:#1f2328>(</span><span style=color:#6639ba>false</span><span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>.</span>SelectionMode<span style=color:#1f2328>(</span>InArgs<span style=color:#1f2328>.</span>_SelectionMode<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>.</span>HighlightParentNodesForSelection<span style=color:#1f2328>(</span><span style=color:#6639ba>true</span><span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>.</span>OnGenerateRow<span style=color:#1f2328>(</span><span style=color:#cf222e>this</span><span style=color:#1f2328>,</span> <span style=color:#0550ae>&amp;</span>SDirectoryTreeView<span style=color:#0550ae>::</span>GenerateTreeRow<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>.</span>OnGetChildren<span style=color:#1f2328>(</span><span style=color:#cf222e>this</span><span style=color:#1f2328>,</span> <span style=color:#0550ae>&amp;</span>SDirectoryTreeView<span style=color:#0550ae>::</span>GetChildrenForTree<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>.</span>OnMouseButtonClick<span style=color:#1f2328>(</span><span style=color:#cf222e>this</span><span style=color:#1f2328>,</span> <span style=color:#0550ae>&amp;</span>SDirectoryTreeView<span style=color:#0550ae>::</span>OnMouseClicked<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>.</span>OnMouseButtonDoubleClick<span style=color:#1f2328>(</span><span style=color:#cf222e>this</span><span style=color:#1f2328>,</span> <span style=color:#0550ae>&amp;</span>SDirectoryTreeView<span style=color:#0550ae>::</span>OnMouseDoubleClicked<span style=color:#1f2328>);</span>
+</span></span></code></pre></div><p>OnMouseDoubleClicked 回调中，变更展开折叠状态即可。</p><div class=highlight><pre tabindex=0 style=background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none><code class=language-CPP data-lang=CPP><span style=display:flex><span><span style=color:#cf222e>void</span> SDirectoryTreeView<span style=color:#0550ae>::</span>OnMouseDoubleClicked<span style=color:#1f2328>(</span>TSharedPtr<span style=color:#0550ae>&lt;</span>FDirectoryTreeItem<span style=color:#0550ae>&gt;</span> Item<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>	<span style=color:#cf222e>if</span> <span style=color:#1f2328>(</span>Item<span style=color:#0550ae>-&gt;</span>bIsDirectory<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>		<span style=color:#cf222e>this</span><span style=color:#0550ae>-&gt;</span>TreeViewPtr<span style=color:#0550ae>-&gt;</span>SetItemExpansion<span style=color:#1f2328>(</span>Item<span style=color:#1f2328>,</span> <span style=color:#0550ae>!</span><span style=color:#cf222e>this</span><span style=color:#0550ae>-&gt;</span>TreeViewPtr<span style=color:#0550ae>-&gt;</span>IsItemExpanded<span style=color:#1f2328>(</span>Item<span style=color:#1f2328>));</span>
+</span></span><span style=display:flex><span>		UE_LOG<span style=color:#1f2328>(</span>LogTemp<span style=color:#1f2328>,</span> Log<span style=color:#1f2328>,</span> TEXT<span style=color:#1f2328>(</span><span style=color:#0a3069>&#34;SDirectoryTreeView, Mouse button double clicked.&#34;</span><span style=color:#1f2328>));</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>}</span>
+</span></span></code></pre></div><p>其他逻辑不再赘述。</p><h2 id=2-添加右键菜单>2. 添加右键菜单</h2><p>右键菜单功能可以通过 STreeView 的 OnContextMenuOpening 回调来实现，这一事件需要返回一个 SWidget 类型的返回值，因此我们绑定对应的方法：</p><div class=highlight><pre tabindex=0 style=background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none><code class=language-CPP data-lang=CPP><span style=display:flex><span>	SAssignNew<span style=color:#1f2328>(</span><span style=color:#cf222e>this</span><span style=color:#0550ae>-&gt;</span>TreeViewPtr<span style=color:#1f2328>,</span> SDirTreeViewPtr<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>.</span>TreeItemsSource<span style=color:#1f2328>(</span><span style=color:#0550ae>&amp;</span><span style=color:#cf222e>this</span><span style=color:#0550ae>-&gt;</span>TreeRootItems<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>.</span>ClearSelectionOnClick<span style=color:#1f2328>(</span><span style=color:#6639ba>false</span><span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>.</span>SelectionMode<span style=color:#1f2328>(</span>InArgs<span style=color:#1f2328>.</span>_SelectionMode<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>.</span>HighlightParentNodesForSelection<span style=color:#1f2328>(</span><span style=color:#6639ba>true</span><span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>.</span>OnGenerateRow<span style=color:#1f2328>(</span><span style=color:#cf222e>this</span><span style=color:#1f2328>,</span> <span style=color:#0550ae>&amp;</span>SDirectoryTreeView<span style=color:#0550ae>::</span>GenerateTreeRow<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>.</span>OnGetChildren<span style=color:#1f2328>(</span><span style=color:#cf222e>this</span><span style=color:#1f2328>,</span> <span style=color:#0550ae>&amp;</span>SDirectoryTreeView<span style=color:#0550ae>::</span>GetChildrenForTree<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>.</span>OnMouseButtonDoubleClick<span style=color:#1f2328>(</span><span style=color:#cf222e>this</span><span style=color:#1f2328>,</span> <span style=color:#0550ae>&amp;</span>SDirectoryTreeView<span style=color:#0550ae>::</span>OnMouseDoubleClicked<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>.</span>OnContextMenuOpening<span style=color:#1f2328>(</span><span style=color:#cf222e>this</span><span style=color:#1f2328>,</span> <span style=color:#0550ae>&amp;</span>SDirectoryTreeView<span style=color:#0550ae>::</span>OpenContextMenu<span style=color:#1f2328>);</span>
+</span></span></code></pre></div><p>查阅源码，系统中的右键菜单多使用 FMenuBuilder 来完成，因此这里也考虑使用此方案。</p><div class=highlight><pre tabindex=0 style=background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none><code class=language-CPP data-lang=CPP><span style=display:flex><span>TSharedPtr<span style=color:#0550ae>&lt;</span>SWidget<span style=color:#0550ae>&gt;</span> SDirectoryTreeView<span style=color:#0550ae>::</span>OpenContextMenu<span style=color:#1f2328>()</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>	FMenuBuilder <span style=color:#6639ba>MenuBuilder</span><span style=color:#1f2328>(</span><span style=color:#57606a>/*bInShouldCloseWindowAfterMenuSelection=*/</span><span style=color:#6639ba>true</span><span style=color:#1f2328>,</span> <span style=color:#6639ba>NULL</span><span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span>	<span style=color:#cf222e>if</span> <span style=color:#1f2328>(</span><span style=color:#cf222e>this</span><span style=color:#0550ae>-&gt;</span>TreeViewPtr<span style=color:#0550ae>-&gt;</span>GetSelectedItems<span style=color:#1f2328>().</span>IsEmpty<span style=color:#1f2328>())</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>		<span style=color:#cf222e>return</span> MenuBuilder<span style=color:#1f2328>.</span>MakeWidget<span style=color:#1f2328>();</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>	<span style=color:#cf222e>if</span> <span style=color:#1f2328>(</span><span style=color:#cf222e>this</span><span style=color:#0550ae>-&gt;</span>TreeViewPtr<span style=color:#0550ae>-&gt;</span>GetSelectedItems<span style=color:#1f2328>()[</span><span style=color:#0550ae>0</span><span style=color:#1f2328>]</span><span style=color:#0550ae>-&gt;</span>bIsDirectory<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>		<span style=color:#cf222e>this</span><span style=color:#0550ae>-&gt;</span>CreateFolderMenu<span style=color:#1f2328>(</span>MenuBuilder<span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>	<span style=color:#cf222e>else</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>		<span style=color:#cf222e>this</span><span style=color:#0550ae>-&gt;</span>CreateFileMenu<span style=color:#1f2328>(</span>MenuBuilder<span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>	<span style=color:#cf222e>return</span> MenuBuilder<span style=color:#1f2328>.</span>MakeWidget<span style=color:#1f2328>();</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>}</span>
+</span></span></code></pre></div><p>这里对文件夹和文件进行了区分，分别生成不同的右键菜单 UI。</p><div class=highlight><pre tabindex=0 style=background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none><code class=language-CPP data-lang=CPP><span style=display:flex><span>TSharedPtr<span style=color:#0550ae>&lt;</span>SWidget<span style=color:#0550ae>&gt;</span> SDirectoryTreeView<span style=color:#0550ae>::</span>OpenContextMenu<span style=color:#1f2328>()</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>	FMenuBuilder <span style=color:#6639ba>MenuBuilder</span><span style=color:#1f2328>(</span><span style=color:#57606a>/*bInShouldCloseWindowAfterMenuSelection=*/</span><span style=color:#6639ba>true</span><span style=color:#1f2328>,</span> <span style=color:#6639ba>NULL</span><span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span>	<span style=color:#57606a>// if (OnGetMenuExtensions.IsBound())
+</span></span></span><span style=display:flex><span>	<span style=color:#57606a>// {
+</span></span></span><span style=display:flex><span>	<span style=color:#57606a>// 	MenuBuilder = this-&gt;OnGetMenuExtensions.Execute(TreeViewPtr-&gt;GetSelectedItems());
+</span></span></span><span style=display:flex><span>	<span style=color:#57606a>// }
+</span></span></span><span style=display:flex><span>	<span style=color:#cf222e>if</span> <span style=color:#1f2328>(</span><span style=color:#cf222e>this</span><span style=color:#0550ae>-&gt;</span>TreeViewPtr<span style=color:#0550ae>-&gt;</span>GetSelectedItems<span style=color:#1f2328>().</span>IsEmpty<span style=color:#1f2328>())</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>		<span style=color:#cf222e>return</span> MenuBuilder<span style=color:#1f2328>.</span>MakeWidget<span style=color:#1f2328>();</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>	<span style=color:#cf222e>if</span> <span style=color:#1f2328>(</span><span style=color:#cf222e>this</span><span style=color:#0550ae>-&gt;</span>TreeViewPtr<span style=color:#0550ae>-&gt;</span>GetSelectedItems<span style=color:#1f2328>()[</span><span style=color:#0550ae>0</span><span style=color:#1f2328>]</span><span style=color:#0550ae>-&gt;</span>bIsDirectory<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>		<span style=color:#cf222e>this</span><span style=color:#0550ae>-&gt;</span>CreateFolderMenu<span style=color:#1f2328>(</span>MenuBuilder<span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>	<span style=color:#cf222e>else</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>		<span style=color:#cf222e>this</span><span style=color:#0550ae>-&gt;</span>CreateFileMenu<span style=color:#1f2328>(</span>MenuBuilder<span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>	<span style=color:#cf222e>return</span> MenuBuilder<span style=color:#1f2328>.</span>MakeWidget<span style=color:#1f2328>();</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span><span style=color:#cf222e>void</span> SDirectoryTreeView<span style=color:#0550ae>::</span>CreateFolderMenu<span style=color:#1f2328>(</span>FMenuBuilder<span style=color:#0550ae>&amp;</span> MenuBuilder<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span>	MenuBuilder<span style=color:#1f2328>.</span>AddMenuEntry<span style=color:#1f2328>(</span>
+</span></span><span style=display:flex><span>		LOCTEXT<span style=color:#1f2328>(</span><span style=color:#0a3069>&#34;NewFolder&#34;</span><span style=color:#1f2328>,</span> <span style=color:#0a3069>&#34;新建文件夹&#34;</span><span style=color:#1f2328>),</span>
+</span></span><span style=display:flex><span>		LOCTEXT<span style=color:#1f2328>(</span><span style=color:#0a3069>&#34;NewFolderTooltip&#34;</span><span style=color:#1f2328>,</span> <span style=color:#0a3069>&#34;在当前目录下新建文件夹.&#34;</span><span style=color:#1f2328>),</span>
+</span></span><span style=display:flex><span>		FSlateIcon<span style=color:#1f2328>(</span>FAppStyle<span style=color:#0550ae>::</span>GetAppStyleSetName<span style=color:#1f2328>(),</span> <span style=color:#0a3069>&#34;ContentBrowser.NewFolderIcon&#34;</span><span style=color:#1f2328>),</span>
+</span></span><span style=display:flex><span>		FUIAction<span style=color:#1f2328>(</span>FExecuteAction<span style=color:#0550ae>::</span>CreateSP<span style=color:#1f2328>(</span><span style=color:#cf222e>this</span><span style=color:#1f2328>,</span> <span style=color:#0550ae>&amp;</span>SDirectoryTreeView<span style=color:#0550ae>::</span>OnNewFolderClicked<span style=color:#1f2328>))</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span>	
+</span></span><span style=display:flex><span><span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span><span style=color:#cf222e>void</span> SDirectoryTreeView<span style=color:#0550ae>::</span>CreateFileMenu<span style=color:#1f2328>(</span>FMenuBuilder<span style=color:#0550ae>&amp;</span> MenuBuilder<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>	MenuBuilder<span style=color:#1f2328>.</span>AddMenuEntry<span style=color:#1f2328>(</span>
+</span></span><span style=display:flex><span>	LOCTEXT<span style=color:#1f2328>(</span><span style=color:#0a3069>&#34;DeleteFile&#34;</span><span style=color:#1f2328>,</span> <span style=color:#0a3069>&#34;删除&#34;</span><span style=color:#1f2328>),</span>
+</span></span><span style=display:flex><span>	LOCTEXT<span style=color:#1f2328>(</span><span style=color:#0a3069>&#34;DeleteFileTooltip&#34;</span><span style=color:#1f2328>,</span> <span style=color:#0a3069>&#34;删除此文件.&#34;</span><span style=color:#1f2328>),</span>
+</span></span><span style=display:flex><span>	FSlateIcon<span style=color:#1f2328>(</span>FAppStyle<span style=color:#0550ae>::</span>GetAppStyleSetName<span style=color:#1f2328>(),</span> <span style=color:#0a3069>&#34;ContentBrowser.AssetActions.Delete&#34;</span><span style=color:#1f2328>),</span>
+</span></span><span style=display:flex><span>	FUIAction<span style=color:#1f2328>(</span>FExecuteAction<span style=color:#0550ae>::</span>CreateSP<span style=color:#1f2328>(</span><span style=color:#cf222e>this</span><span style=color:#1f2328>,</span> <span style=color:#0550ae>&amp;</span>SDirectoryTreeView<span style=color:#0550ae>::</span>OnDeleteFileClicked<span style=color:#1f2328>))</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span><span style=color:#cf222e>void</span> SDirectoryTreeView<span style=color:#0550ae>::</span>OnNewFolderClicked<span style=color:#1f2328>()</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span><span style=color:#cf222e>void</span> SDirectoryTreeView<span style=color:#0550ae>::</span>OnDeleteFileClicked<span style=color:#1f2328>()</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>}</span>
+</span></span></code></pre></div><p>FMenuBuilder 的使用方式如上，这里暂时对两操作绑定了两个空方法，会在后续内容中填充方法内逻辑，这里的 UI 是笔者在系统内随便找的几个，不必太过在意。
+如此这般，就完成了右键菜单的添加，并且准备好了功能的回调，填充相应逻辑即可完成对应功能了，效果如下：
+<a href=/wp-content/uploads/2023/04/2023-07-28-14-16-51.png><img src=/wp-content/uploads/2023/04/2023-07-28-14-16-51.png alt></a>
+<a href=/wp-content/uploads/2023/04/2023-07-28-14-17-07.png><img src=/wp-content/uploads/2023/04/2023-07-28-14-17-07.png alt></a></p><p>右键菜单应该是较为核心的能力，按此逻辑完成相应功能即可。</p><h2 id=3-添加悬浮提示>3. 添加悬浮提示</h2><p>为了实现悬浮提示的功能，我们可以在生成每一行时，指定每一条目的 ToolTip 来完成悬浮提示的功能，这里以悬浮提示 CleanName 示例：</p><div class=highlight><pre tabindex=0 style=background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none><code class=language-CPP data-lang=CPP><span style=display:flex><span>TSharedRef<span style=color:#0550ae>&lt;</span>ITableRow<span style=color:#0550ae>&gt;</span> SDirectoryTreeView<span style=color:#0550ae>::</span>GenerateTreeRow<span style=color:#1f2328>(</span>FDirTreeInstanceItem TreeItem<span style=color:#1f2328>,</span>
+</span></span><span style=display:flex><span>                                                          <span style=color:#cf222e>const</span> TSharedRef<span style=color:#0550ae>&lt;</span>STableViewBase<span style=color:#0550ae>&gt;&amp;</span> OwnerTable<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>	check<span style=color:#1f2328>(</span>TreeItem<span style=color:#1f2328>.</span>IsValid<span style=color:#1f2328>());</span>
+</span></span><span style=display:flex><span>	TSharedPtr<span style=color:#0550ae>&lt;</span>IToolTip<span style=color:#0550ae>&gt;</span> ItemToolTip <span style=color:#0550ae>=</span> SNew<span style=color:#1f2328>(</span>SToolTip<span style=color:#1f2328>).</span>Text<span style=color:#1f2328>(</span>TreeItem<span style=color:#0550ae>-&gt;</span>CleanName<span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span>	<span style=color:#cf222e>return</span>
+</span></span><span style=display:flex><span>		<span style=color:#6639ba>SNew</span><span style=color:#1f2328>(</span>STableRow<span style=color:#0550ae>&lt;</span>FDirTreeInstanceItem<span style=color:#0550ae>&gt;</span><span style=color:#1f2328>,</span> OwnerTable<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>.</span>ToolTip<span style=color:#1f2328>(</span>ItemToolTip<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>[</span>
+</span></span><span style=display:flex><span>			SNew<span style=color:#1f2328>(</span>SDirectoryTreeItem<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>			<span style=color:#1f2328>.</span>TreeItem<span style=color:#1f2328>(</span>TreeItem<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>];</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>}</span>
+</span></span></code></pre></div><p>效果如下：
+<a href=/wp-content/uploads/2023/04/2023-07-28-14-28-33.png><img src=/wp-content/uploads/2023/04/2023-07-28-14-28-33.png alt></a>
+笔者这里不再过于复杂的拓展，而是在 4 中考虑以悬浮提示，示例如何将功能拓展给使用者来完成。</p><h2 id=4-如何提供拓展能力给使用者>4. 如何提供拓展能力给使用者</h2><p>这里以 3 中的悬浮提示为例，示例如何将能力拓展给使用者，其他拓展均可按此逻辑完成，读者可自行拓展。
+首先，我们需要声明一个适当参数的代理，来提供业务绑定的能力，如：</p><div class=highlight><pre tabindex=0 style=background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none><code class=language-CPP data-lang=CPP><span style=display:flex><span>DECLARE_DELEGATE_RetVal_OneParam<span style=color:#1f2328>(</span>TSharedPtr<span style=color:#0550ae>&lt;</span>IToolTip<span style=color:#0550ae>&gt;</span><span style=color:#1f2328>,</span> FOnGetRowCustomToolTips<span style=color:#1f2328>,</span> <span style=color:#cf222e>const</span> TSharedPtr<span style=color:#0550ae>&lt;</span>FDirectoryTreeItem<span style=color:#0550ae>&gt;</span><span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span><span style=color:#57606a>/* 创建自定义节点悬浮提示函数 */</span>
+</span></span><span style=display:flex><span>SLATE_EVENT<span style=color:#1f2328>(</span>FOnGetRowCustomToolTips<span style=color:#1f2328>,</span> OnGetRowCustomToolTips<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span><span style=color:#57606a>/* 自定义节点悬浮提示代理 */</span>
+</span></span><span style=display:flex><span>FOnGetRowCustomToolTips OnGetRowCustomToolTips<span style=color:#1f2328>;</span>
+</span></span></code></pre></div><p>这里共完成了三处逻辑，首先是声明了代理，其次使用 SLATE_EVENT 宏，向 FArguments 中写入了指定类型的代理，使得使用者可以通过 SNew(A).B(&amp;Func()) 的形式，绑定对应业务的方法，而成员变量 OnGetRowCustomToolTips，则是我们取出 FArguments 绑定方法，并且后续调用的位置。
+这里声明的代理，我们提供了一个 TSharedPtr<fdirectorytreeitem> 类型的参数，以使得业务了解需要处理的节点，一个 TSharedPtr<itooltip> 类型的返回值，待业务生成悬浮提示后返回。</p><p>头文件添加以上三处后，还需要在 Construct 赋值到类的成员变量，并在合适的时机调用，调用方式如下：</p><div class=highlight><pre tabindex=0 style=background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none><code class=language-CPP data-lang=CPP><span style=display:flex><span><span style=color:#cf222e>void</span> SDirectoryTreeView<span style=color:#0550ae>::</span>Construct<span style=color:#1f2328>(</span><span style=color:#cf222e>const</span> FArguments<span style=color:#0550ae>&amp;</span> InArgs<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>	<span style=color:#cf222e>this</span><span style=color:#0550ae>-&gt;</span>CurrentRootPath <span style=color:#0550ae>=</span> <span style=color:#cf222e>this</span><span style=color:#0550ae>-&gt;</span>GetLegalPath<span style=color:#1f2328>(</span>InArgs<span style=color:#1f2328>.</span>_RootPath<span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span>	<span style=color:#cf222e>this</span><span style=color:#0550ae>-&gt;</span>InitTreeView<span style=color:#1f2328>(</span><span style=color:#cf222e>this</span><span style=color:#0550ae>-&gt;</span>CurrentRootPath<span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span>	<span style=color:#cf222e>this</span><span style=color:#0550ae>-&gt;</span>OnGetRowCustomToolTips <span style=color:#0550ae>=</span> InArgs<span style=color:#1f2328>.</span>_OnGetRowCustomToolTips<span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>    <span style=color:#1f2328>...</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span>TSharedRef<span style=color:#0550ae>&lt;</span>ITableRow<span style=color:#0550ae>&gt;</span> SDirectoryTreeView<span style=color:#0550ae>::</span>GenerateTreeRow<span style=color:#1f2328>(</span>FDirTreeInstanceItem TreeItem<span style=color:#1f2328>,</span>
+</span></span><span style=display:flex><span>                                                          <span style=color:#cf222e>const</span> TSharedRef<span style=color:#0550ae>&lt;</span>STableViewBase<span style=color:#0550ae>&gt;&amp;</span> OwnerTable<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>	check<span style=color:#1f2328>(</span>TreeItem<span style=color:#1f2328>.</span>IsValid<span style=color:#1f2328>());</span>
+</span></span><span style=display:flex><span>	TSharedPtr<span style=color:#0550ae>&lt;</span>IToolTip<span style=color:#0550ae>&gt;</span> ItemToolTip <span style=color:#0550ae>=</span> SNew<span style=color:#1f2328>(</span>SToolTip<span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span>	<span style=color:#cf222e>if</span> <span style=color:#1f2328>(</span><span style=color:#cf222e>this</span><span style=color:#0550ae>-&gt;</span>OnGetRowCustomToolTips<span style=color:#1f2328>.</span>IsBound<span style=color:#1f2328>())</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>		ItemToolTip <span style=color:#0550ae>=</span> <span style=color:#cf222e>this</span><span style=color:#0550ae>-&gt;</span>OnGetRowCustomToolTips<span style=color:#1f2328>.</span>Execute<span style=color:#1f2328>(</span>TreeItem<span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>	<span style=color:#cf222e>return</span>
+</span></span><span style=display:flex><span>		<span style=color:#6639ba>SNew</span><span style=color:#1f2328>(</span>STableRow<span style=color:#0550ae>&lt;</span>FDirTreeInstanceItem<span style=color:#0550ae>&gt;</span><span style=color:#1f2328>,</span> OwnerTable<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>.</span>ToolTip<span style=color:#1f2328>(</span>ItemToolTip<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>[</span>
+</span></span><span style=display:flex><span>			SNew<span style=color:#1f2328>(</span>SDirectoryTreeItem<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>			<span style=color:#1f2328>.</span>TreeItem<span style=color:#1f2328>(</span>TreeItem<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>];</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>}</span>
+</span></span></code></pre></div><p>我们定义的类的成员变量的代理已经在 Construct 中赋了外部绑定的方法，因此这里通过 OnGetRowCustomToolTips.Execute 调用即可，在调用前需要判断是否存在绑定，或使用 ExecuteIfBound 等。</p><p>完成如上逻辑后，就可以在生成控件时绑定生成悬浮提示的逻辑，来实现使用者的拓展，如下：</p><div class=highlight><pre tabindex=0 style=background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none><code class=language-CPP data-lang=CPP><span style=display:flex><span>    SNew<span style=color:#1f2328>(</span>SDirectoryTreeView<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>    <span style=color:#1f2328>.</span>RootPath<span style=color:#1f2328>(</span>DirPath<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>    <span style=color:#1f2328>.</span>OnGetRowCustomToolTips_Raw<span style=color:#1f2328>(</span><span style=color:#cf222e>this</span><span style=color:#1f2328>,</span> <span style=color:#0550ae>&amp;</span>FDirectoryTreeViewEditorModule<span style=color:#0550ae>::</span>GetItemCustomToolTips<span style=color:#1f2328>)</span>
+</span></span></code></pre></div><p>这里测试绑定到了 FDirectoryTreeViewEditorModule 的 GetItemCustomToolTips 方法，我们随便写个 UI 测试一下：</p><div class=highlight><pre tabindex=0 style=background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none><code class=language-CPP data-lang=CPP><span style=display:flex><span>TSharedPtr<span style=color:#0550ae>&lt;</span>IToolTip<span style=color:#0550ae>&gt;</span> FDirectoryTreeViewEditorModule<span style=color:#0550ae>::</span>GetItemCustomToolTips<span style=color:#1f2328>(</span><span style=color:#cf222e>const</span> TSharedPtr<span style=color:#0550ae>&lt;</span>FDirectoryTreeItem<span style=color:#0550ae>&gt;</span> Item<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>	<span style=color:#cf222e>return</span> <span style=color:#6639ba>SNew</span><span style=color:#1f2328>(</span>SToolTip<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>[</span>
+</span></span><span style=display:flex><span>		SNew<span style=color:#1f2328>(</span>SButton<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>.</span>Text<span style=color:#1f2328>(</span>LOCTEXT<span style=color:#1f2328>(</span><span style=color:#0a3069>&#34;TestButton&#34;</span><span style=color:#1f2328>,</span> <span style=color:#0a3069>&#34;测试按钮&#34;</span><span style=color:#1f2328>))</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>];</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>}</span>
+</span></span></code></pre></div><p>实现效果如下（当然应该不会有人使用按钮作为悬浮提示哈哈），可以看到业务拓展了悬浮提示：</p><p><a href=/wp-content/uploads/2023/04/2023-07-28-17-15-17.png><img src=/wp-content/uploads/2023/04/2023-07-28-17-15-17.png alt></a></p><h2 id=5-文件及目录相关操作>5. 文件及目录相关操作</h2><p>上文中我们在实现右键菜单的时候针对文件夹添加了新建文件夹功能，针对文件添加了删除功能，但右键的回调方法中没有添加相应的逻辑，在这里我们添加完成这一部分，使用系统提供的 IFileManager 完成相应功能即可：</p><div class=highlight><pre tabindex=0 style=background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none><code class=language-cpp data-lang=cpp><span style=display:flex><span><span style=color:#cf222e>void</span> SDirectoryTreeView<span style=color:#0550ae>::</span>OnNewFolderClicked<span style=color:#1f2328>()</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>	FDirTreeInstanceItem Item <span style=color:#0550ae>=</span> <span style=color:#cf222e>this</span><span style=color:#0550ae>-&gt;</span>TreeViewPtr<span style=color:#0550ae>-&gt;</span>GetSelectedItems<span style=color:#1f2328>()[</span><span style=color:#0550ae>0</span><span style=color:#1f2328>];</span>
+</span></span><span style=display:flex><span>	FString FolderPath <span style=color:#0550ae>=</span> GetValidNewFolderPath<span style=color:#1f2328>(</span>Item<span style=color:#0550ae>-&gt;</span>DiskPath<span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span>	<span style=color:#cf222e>bool</span> State <span style=color:#0550ae>=</span> IFileManager<span style=color:#0550ae>::</span>Get<span style=color:#1f2328>().</span>MakeDirectory<span style=color:#1f2328>(</span><span style=color:#0550ae>*</span>FolderPath<span style=color:#1f2328>,</span> <span style=color:#6639ba>true</span><span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span>	UE_LOG<span style=color:#1f2328>(</span>LogTemp<span style=color:#1f2328>,</span> Log<span style=color:#1f2328>,</span> TEXT<span style=color:#1f2328>(</span><span style=color:#0a3069>&#34;SDirectoryTreeView, Create %s&#34;</span><span style=color:#1f2328>),</span> <span style=color:#0550ae>*</span><span style=color:#1f2328>(</span>FolderPath <span style=color:#0550ae>+</span> <span style=color:#1f2328>(</span>State <span style=color:#0550ae>?</span> <span style=color:#0a3069>&#34; Success&#34;</span> <span style=color:#0550ae>:</span> <span style=color:#0a3069>&#34; Fail&#34;</span><span style=color:#1f2328>)));</span>	
+</span></span><span style=display:flex><span><span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span>FString SDirectoryTreeView<span style=color:#0550ae>::</span>GetValidNewFolderPath<span style=color:#1f2328>(</span>FString ParentFolderPath<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>	FString FolderName <span style=color:#0550ae>=</span> TEXT<span style=color:#1f2328>(</span><span style=color:#0a3069>&#34;/新建文件夹&#34;</span><span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span>	FString NewFolderPath <span style=color:#0550ae>=</span> ParentFolderPath <span style=color:#0550ae>+</span> FolderName<span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>	<span style=color:#cf222e>for</span> <span style=color:#1f2328>(</span>int32 Suffix <span style=color:#0550ae>=</span> <span style=color:#0550ae>1</span><span style=color:#1f2328>;</span> IFileManager<span style=color:#0550ae>::</span>Get<span style=color:#1f2328>().</span>DirectoryExists<span style=color:#1f2328>(</span><span style=color:#0550ae>*</span>NewFolderPath<span style=color:#1f2328>);</span> Suffix<span style=color:#0550ae>++</span><span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>		NewFolderPath <span style=color:#0550ae>=</span> ParentFolderPath <span style=color:#0550ae>+</span> FolderName <span style=color:#0550ae>+</span> FString<span style=color:#0550ae>::</span>FromInt<span style=color:#1f2328>(</span>Suffix<span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>	<span style=color:#cf222e>return</span> NewFolderPath<span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span><span style=color:#cf222e>void</span> SDirectoryTreeView<span style=color:#0550ae>::</span>OnDeleteFileClicked<span style=color:#1f2328>()</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>	FDirTreeInstanceItem Item <span style=color:#0550ae>=</span> <span style=color:#cf222e>this</span><span style=color:#0550ae>-&gt;</span>TreeViewPtr<span style=color:#0550ae>-&gt;</span>GetSelectedItems<span style=color:#1f2328>()[</span><span style=color:#0550ae>0</span><span style=color:#1f2328>];</span>
+</span></span><span style=display:flex><span>	FString FilePath <span style=color:#0550ae>=</span> Item<span style=color:#0550ae>-&gt;</span>DiskPath<span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>	<span style=color:#cf222e>bool</span> State <span style=color:#0550ae>=</span> IFileManager<span style=color:#0550ae>::</span>Get<span style=color:#1f2328>().</span>Delete<span style=color:#1f2328>(</span><span style=color:#0550ae>*</span>FilePath<span style=color:#1f2328>,</span> <span style=color:#6639ba>true</span><span style=color:#1f2328>,</span> <span style=color:#6639ba>true</span><span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span>	UE_LOG<span style=color:#1f2328>(</span>LogTemp<span style=color:#1f2328>,</span> Log<span style=color:#1f2328>,</span> TEXT<span style=color:#1f2328>(</span><span style=color:#0a3069>&#34;SDirectoryTreeView, Delete %s&#34;</span><span style=color:#1f2328>),</span> <span style=color:#0550ae>*</span><span style=color:#1f2328>(</span>FilePath <span style=color:#0550ae>+</span> <span style=color:#1f2328>(</span>State <span style=color:#0550ae>?</span> <span style=color:#0a3069>&#34; Success&#34;</span> <span style=color:#0550ae>:</span> <span style=color:#0a3069>&#34; Fail&#34;</span><span style=color:#1f2328>)));</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>}</span>
+</span></span></code></pre></div><p>然而，这样实现以后功能似乎表现不太合适，因为实体的文件夹确实创建、文件也确实删除了，但 UI 上的节点仍然存在，很明显还需要一个刷新的逻辑。
+调用上文中的 this->TreeViewPtr->RequestTreeRefresh() ? 显然不会生效，因为其不会重建节点数据，只会利用已有的节点数据完成 UI 的刷新工作。
+在这里可以不必过多考虑，后文中会提到监听文件变动的方法。但笔者这里推荐这种能够自己控制的节点，程序完全控制的节点，自己完成自己的业务，不要再去借用监听刷新逻辑完成相应逻辑，在监听处设置状态位，避开此次操作。这边的刷新本质上只需要重建当前节点的父节点即可，本文中不再实现此逻辑。</p><h2 id=6-重命名操作>6. 重命名操作</h2><p>这里笔者模仿系统流程完成了重命名操作，较为复杂，因此单独写到此处，没有写到右键菜单中，与上述菜单同样逻辑添加对应的右键菜单：</p><div class=highlight><pre tabindex=0 style=background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none><code class=language-C++ data-lang=C++><span style=display:flex><span><span style=color:#cf222e>void</span> SDirectoryTreeView<span style=color:#0550ae>::</span>CreateFolderMenu<span style=color:#1f2328>(</span>FMenuBuilder<span style=color:#0550ae>&amp;</span> MenuBuilder<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>    <span style=color:#1f2328>...</span>
+</span></span><span style=display:flex><span>	MenuBuilder<span style=color:#1f2328>.</span>AddMenuEntry<span style=color:#1f2328>(</span>
+</span></span><span style=display:flex><span>	LOCTEXT<span style=color:#1f2328>(</span><span style=color:#0a3069>&#34;RenameFolder&#34;</span><span style=color:#1f2328>,</span> <span style=color:#0a3069>&#34;重命名文件夹&#34;</span><span style=color:#1f2328>),</span>
+</span></span><span style=display:flex><span>	LOCTEXT<span style=color:#1f2328>(</span><span style=color:#0a3069>&#34;RenameTooltip&#34;</span><span style=color:#1f2328>,</span> <span style=color:#0a3069>&#34;重命名此文件夹.&#34;</span><span style=color:#1f2328>),</span>
+</span></span><span style=display:flex><span>	FSlateIcon<span style=color:#1f2328>(</span>FAppStyle<span style=color:#0550ae>::</span>GetAppStyleSetName<span style=color:#1f2328>(),</span> <span style=color:#0a3069>&#34;ContentBrowser.AssetActions.Rename&#34;</span><span style=color:#1f2328>),</span>
+</span></span><span style=display:flex><span>	FUIAction<span style=color:#1f2328>(</span>FExecuteAction<span style=color:#0550ae>::</span>CreateSP<span style=color:#1f2328>(</span><span style=color:#cf222e>this</span><span style=color:#1f2328>,</span> <span style=color:#0550ae>&amp;</span>SDirectoryTreeView<span style=color:#0550ae>::</span>OnRenameFolderClicked<span style=color:#1f2328>))</span>
+</span></span><span style=display:flex><span>    <span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span><span style=color:#cf222e>void</span> SDirectoryTreeView<span style=color:#0550ae>::</span>OnRenameFolderClicked<span style=color:#1f2328>()</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>	FDirTreeInstanceItem Item <span style=color:#0550ae>=</span> <span style=color:#cf222e>this</span><span style=color:#0550ae>-&gt;</span>TreeViewPtr<span style=color:#0550ae>-&gt;</span>GetSelectedItems<span style=color:#1f2328>()[</span><span style=color:#0550ae>0</span><span style=color:#1f2328>];</span>
+</span></span><span style=display:flex><span>	<span style=color:#cf222e>if</span> <span style=color:#1f2328>(</span>TreeRootItems<span style=color:#1f2328>.</span>Contains<span style=color:#1f2328>(</span>Item<span style=color:#1f2328>))</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>		<span style=color:#cf222e>return</span><span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>	Item<span style=color:#0550ae>-&gt;</span>OnRenameRequested<span style=color:#1f2328>().</span>Broadcast<span style=color:#1f2328>();</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>}</span>
+</span></span></code></pre></div><p>OnRenameFolderClicked 方法中 调用了 FDirectoryTreeItem 的 OnRenameRequested 方法，这个方法会返回一个 FSimpleMulticastDelegate 类型的代理的引用。</p><div class=highlight><pre tabindex=0 style=background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none><code class=language-CPP data-lang=CPP><span style=display:flex><span><span style=color:#57606a>// .h
+</span></span></span><span style=display:flex><span>FSimpleMulticastDelegate<span style=color:#0550ae>&amp;</span> OnRenameRequested<span style=color:#1f2328>();</span>
+</span></span><span style=display:flex><span>FSimpleMulticastDelegate RenameRequestedEvent<span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span><span style=color:#57606a>// .cpp
+</span></span></span><span style=display:flex><span>FSimpleMulticastDelegate<span style=color:#0550ae>&amp;</span> FDirectoryTreeItem<span style=color:#0550ae>::</span>OnRenameRequested<span style=color:#1f2328>()</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>	<span style=color:#cf222e>return</span> RenameRequestedEvent<span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>}</span>
+</span></span></code></pre></div><p>这个代理会在构建条目 UI 的时候绑定，绑定到我们生成的 SInlineEditableTextBlock 的 EnterEditingMode 方法，为了方便处理，我们这里将输入框提升为条目 S 类的成员变量，具体逻辑如下：</p><div class=highlight><pre tabindex=0 style=background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none><code class=language-CPP data-lang=CPP><span style=display:flex><span><span style=color:#57606a>// .h
+</span></span></span><span style=display:flex><span>	DECLARE_DELEGATE_FourParams<span style=color:#1f2328>(</span>FOnNameChanged<span style=color:#1f2328>,</span> <span style=color:#cf222e>const</span> TSharedPtr<span style=color:#0550ae>&lt;</span>FDirectoryTreeItem<span style=color:#0550ae>&gt;&amp;</span><span style=color:#1f2328>,</span> <span style=color:#cf222e>const</span> FString<span style=color:#0550ae>&amp;</span><span style=color:#1f2328>,</span> <span style=color:#cf222e>const</span> FVector2D<span style=color:#0550ae>&amp;</span><span style=color:#1f2328>,</span> <span style=color:#cf222e>const</span> ETextCommit<span style=color:#0550ae>::</span>Type<span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span>	<span style=color:#57606a>// DECLARE_DELEGATE_RetVal_ThreeParams(bool, FOnVerifyNameChanged, const TSharedPtr&lt;FDirectoryTreeItem&gt;&amp;, const FString&amp;, FText&amp;);
+</span></span></span><span style=display:flex><span><span style=color:#cf222e>class</span> <span style=color:#1f2328>SDirectoryTreeItem</span> <span style=color:#0550ae>:</span> <span style=color:#cf222e>public</span> SCompoundWidget
+</span></span><span style=display:flex><span><span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>    <span style=color:#1f2328>...</span>
+</span></span><span style=display:flex><span>    SLATE_EVENT<span style=color:#1f2328>(</span>FOnNameChanged<span style=color:#1f2328>,</span> OnNameChanged<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>    SLATE_EVENT<span style=color:#1f2328>(</span>FOnVerifyNameChanged<span style=color:#1f2328>,</span> OnVerifyNameChanged<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>    <span style=color:#1f2328>...</span>
+</span></span><span style=display:flex><span>    <span style=color:#cf222e>void</span> HandleNameCommitted<span style=color:#1f2328>(</span><span style=color:#cf222e>const</span> FText<span style=color:#0550ae>&amp;</span> NewText<span style=color:#1f2328>,</span> ETextCommit<span style=color:#0550ae>::</span>Type <span style=color:#57606a>/*CommitInfo*/</span><span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span>    <span style=color:#1f2328>...</span>
+</span></span><span style=display:flex><span>    FOnNameChanged OnNameChanged<span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>	TSharedPtr<span style=color:#0550ae>&lt;</span>SInlineEditableTextBlock<span style=color:#0550ae>&gt;</span> InlineRenameWidget<span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>    <span style=color:#1f2328>...</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>}</span>
+</span></span></code></pre></div><p>SDirectoryTreeItem.cpp 中创建控件 UI，并注册相应回调：</p><div class=highlight><pre tabindex=0 style=background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none><code class=language-CPP data-lang=CPP><span style=display:flex><span><span style=color:#cf222e>void</span> SDirectoryTreeItem<span style=color:#0550ae>::</span>Construct<span style=color:#1f2328>(</span><span style=color:#cf222e>const</span> FArguments<span style=color:#0550ae>&amp;</span> InArgs<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>    <span style=color:#1f2328>...</span>
+</span></span><span style=display:flex><span>    <span style=color:#cf222e>this</span><span style=color:#0550ae>-&gt;</span>OnNameChanged <span style=color:#0550ae>=</span> InArgs<span style=color:#1f2328>.</span>_OnNameChanged<span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>    <span style=color:#1f2328>...</span>
+</span></span><span style=display:flex><span>    <span style=color:#0550ae>+</span> SHorizontalBox<span style=color:#0550ae>::</span>Slot<span style=color:#1f2328>()</span>
+</span></span><span style=display:flex><span>        <span style=color:#1f2328>.</span>VAlign<span style=color:#1f2328>(</span>VAlign_Center<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>        <span style=color:#1f2328>.</span>AutoWidth<span style=color:#1f2328>()</span>
+</span></span><span style=display:flex><span>    <span style=color:#1f2328>[</span>
+</span></span><span style=display:flex><span>        SAssignNew<span style=color:#1f2328>(</span><span style=color:#cf222e>this</span><span style=color:#0550ae>-&gt;</span>InlineRenameWidget<span style=color:#1f2328>,</span> SInlineEditableTextBlock<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>        <span style=color:#1f2328>.</span>Text<span style=color:#1f2328>(</span><span style=color:#cf222e>this</span><span style=color:#1f2328>,</span> <span style=color:#0550ae>&amp;</span>SDirectoryTreeItem<span style=color:#0550ae>::</span>GetNameText<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>        <span style=color:#1f2328>.</span>OnTextCommitted<span style=color:#1f2328>(</span><span style=color:#cf222e>this</span><span style=color:#1f2328>,</span> <span style=color:#0550ae>&amp;</span>SDirectoryTreeItem<span style=color:#0550ae>::</span>HandleNameCommitted<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>        <span style=color:#57606a>// .OnVerifyTextChanged(this, &amp;SAssetTreeItem::VerifyNameChanged)
+</span></span></span><span style=display:flex><span>    <span style=color:#1f2328>]</span>
+</span></span><span style=display:flex><span>    <span style=color:#1f2328>...</span>
+</span></span><span style=display:flex><span>    <span style=color:#cf222e>if</span> <span style=color:#1f2328>(</span><span style=color:#cf222e>this</span><span style=color:#0550ae>-&gt;</span>InlineRenameWidget<span style=color:#1f2328>.</span>IsValid<span style=color:#1f2328>())</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>		<span style=color:#cf222e>this</span><span style=color:#0550ae>-&gt;</span>EnterEditingModeDelegateHandle <span style=color:#0550ae>=</span> <span style=color:#cf222e>this</span><span style=color:#0550ae>-&gt;</span>TreeItem<span style=color:#1f2328>.</span>Pin<span style=color:#1f2328>()</span><span style=color:#0550ae>-&gt;</span>OnRenameRequested<span style=color:#1f2328>().</span>AddSP<span style=color:#1f2328>(</span>
+</span></span><span style=display:flex><span>			<span style=color:#cf222e>this</span><span style=color:#0550ae>-&gt;</span>InlineRenameWidget<span style=color:#1f2328>.</span>Get<span style=color:#1f2328>(),</span> <span style=color:#0550ae>&amp;</span>SInlineEditableTextBlock<span style=color:#0550ae>::</span>EnterEditingMode<span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span><span style=color:#cf222e>void</span> SDirectoryTreeItem<span style=color:#0550ae>::</span>HandleNameCommitted<span style=color:#1f2328>(</span><span style=color:#cf222e>const</span> FText<span style=color:#0550ae>&amp;</span> NewText<span style=color:#1f2328>,</span> ETextCommit<span style=color:#0550ae>::</span>Type CommitInfo<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>	<span style=color:#cf222e>if</span> <span style=color:#1f2328>(</span><span style=color:#cf222e>this</span><span style=color:#0550ae>-&gt;</span>TreeItem<span style=color:#1f2328>.</span>IsValid<span style=color:#1f2328>())</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>		TSharedPtr<span style=color:#0550ae>&lt;</span>FDirectoryTreeItem<span style=color:#0550ae>&gt;</span> TreeItemPtr <span style=color:#0550ae>=</span> TreeItem<span style=color:#1f2328>.</span>Pin<span style=color:#1f2328>();</span>
+</span></span><span style=display:flex><span>		<span style=color:#cf222e>const</span> FGeometry LastGeometry <span style=color:#0550ae>=</span> GetTickSpaceGeometry<span style=color:#1f2328>();</span>
+</span></span><span style=display:flex><span>		FVector2D MessageLoc<span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>		MessageLoc<span style=color:#1f2328>.</span>X <span style=color:#0550ae>=</span> LastGeometry<span style=color:#1f2328>.</span>AbsolutePosition<span style=color:#1f2328>.</span>X<span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>		MessageLoc<span style=color:#1f2328>.</span>Y <span style=color:#0550ae>=</span> LastGeometry<span style=color:#1f2328>.</span>AbsolutePosition<span style=color:#1f2328>.</span>Y <span style=color:#0550ae>+</span> LastGeometry<span style=color:#1f2328>.</span>Size<span style=color:#1f2328>.</span>Y <span style=color:#0550ae>*</span> LastGeometry<span style=color:#1f2328>.</span>Scale<span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>		<span style=color:#cf222e>this</span><span style=color:#0550ae>-&gt;</span>OnNameChanged<span style=color:#1f2328>.</span>ExecuteIfBound<span style=color:#1f2328>(</span>TreeItemPtr<span style=color:#1f2328>,</span> NewText<span style=color:#1f2328>.</span>ToString<span style=color:#1f2328>(),</span> MessageLoc<span style=color:#1f2328>,</span> CommitInfo<span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span>SDirectoryTreeItem<span style=color:#0550ae>::~</span>SDirectoryTreeItem<span style=color:#1f2328>()</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>	<span style=color:#cf222e>if</span> <span style=color:#1f2328>(</span><span style=color:#cf222e>this</span><span style=color:#0550ae>-&gt;</span>InlineRenameWidget<span style=color:#1f2328>.</span>IsValid<span style=color:#1f2328>())</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>		<span style=color:#cf222e>this</span><span style=color:#0550ae>-&gt;</span>TreeItem<span style=color:#1f2328>.</span>Pin<span style=color:#1f2328>()</span><span style=color:#0550ae>-&gt;</span>OnRenameRequested<span style=color:#1f2328>().</span>Remove<span style=color:#1f2328>(</span><span style=color:#cf222e>this</span><span style=color:#0550ae>-&gt;</span>EnterEditingModeDelegateHandle<span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>}</span>
+</span></span></code></pre></div><p>SDirectoryTreeView.cpp 中注册相应方法：</p><div class=highlight><pre tabindex=0 style=background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none><code class=language-CPP data-lang=CPP><span style=display:flex><span>TSharedRef<span style=color:#0550ae>&lt;</span>ITableRow<span style=color:#0550ae>&gt;</span> SDirectoryTreeView<span style=color:#0550ae>::</span>GenerateTreeRow<span style=color:#1f2328>(</span>FDirTreeInstanceItem TreeItem<span style=color:#1f2328>,</span>
+</span></span><span style=display:flex><span>                                                          <span style=color:#cf222e>const</span> TSharedRef<span style=color:#0550ae>&lt;</span>STableViewBase<span style=color:#0550ae>&gt;&amp;</span> OwnerTable<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>	check<span style=color:#1f2328>(</span>TreeItem<span style=color:#1f2328>.</span>IsValid<span style=color:#1f2328>());</span>
+</span></span><span style=display:flex><span>	TSharedPtr<span style=color:#0550ae>&lt;</span>IToolTip<span style=color:#0550ae>&gt;</span> ItemToolTip <span style=color:#0550ae>=</span> SNew<span style=color:#1f2328>(</span>SToolTip<span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span>	<span style=color:#cf222e>if</span> <span style=color:#1f2328>(</span><span style=color:#cf222e>this</span><span style=color:#0550ae>-&gt;</span>OnGetRowCustomToolTips<span style=color:#1f2328>.</span>IsBound<span style=color:#1f2328>())</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>		ItemToolTip <span style=color:#0550ae>=</span> <span style=color:#cf222e>this</span><span style=color:#0550ae>-&gt;</span>OnGetRowCustomToolTips<span style=color:#1f2328>.</span>Execute<span style=color:#1f2328>(</span>TreeItem<span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>	<span style=color:#cf222e>return</span>
+</span></span><span style=display:flex><span>		<span style=color:#6639ba>SNew</span><span style=color:#1f2328>(</span>STableRow<span style=color:#0550ae>&lt;</span>FDirTreeInstanceItem<span style=color:#0550ae>&gt;</span><span style=color:#1f2328>,</span> OwnerTable<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>.</span>ToolTip<span style=color:#1f2328>(</span>ItemToolTip<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>[</span>
+</span></span><span style=display:flex><span>			SNew<span style=color:#1f2328>(</span>SDirectoryTreeItem<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>			<span style=color:#1f2328>.</span>TreeItem<span style=color:#1f2328>(</span>TreeItem<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>			<span style=color:#1f2328>.</span>OnNameChanged<span style=color:#1f2328>(</span><span style=color:#cf222e>this</span><span style=color:#1f2328>,</span> <span style=color:#0550ae>&amp;</span>SDirectoryTreeView<span style=color:#0550ae>::</span>FolderNameChanged<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>];</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span><span style=color:#cf222e>void</span> SDirectoryTreeView<span style=color:#0550ae>::</span>FolderNameChanged<span style=color:#1f2328>(</span><span style=color:#cf222e>const</span> TSharedPtr<span style=color:#0550ae>&lt;</span>FDirectoryTreeItem<span style=color:#0550ae>&gt;&amp;</span> Item<span style=color:#1f2328>,</span> <span style=color:#cf222e>const</span> FString<span style=color:#0550ae>&amp;</span> ProposedName<span style=color:#1f2328>,</span>
+</span></span><span style=display:flex><span>	<span style=color:#cf222e>const</span> FVector2D<span style=color:#0550ae>&amp;</span> MessageLocation<span style=color:#1f2328>,</span> <span style=color:#cf222e>const</span> ETextCommit<span style=color:#0550ae>::</span>Type CommitType<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>	FString FolderPath <span style=color:#0550ae>=</span> FPaths<span style=color:#0550ae>::</span>GetPath<span style=color:#1f2328>(</span>Item<span style=color:#0550ae>-&gt;</span>DiskPath<span style=color:#1f2328>)</span> <span style=color:#0550ae>+</span> <span style=color:#0a3069>&#34;/&#34;</span> <span style=color:#0550ae>+</span> ProposedName<span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>	<span style=color:#cf222e>if</span> <span style=color:#1f2328>(</span>IFileManager<span style=color:#0550ae>::</span>Get<span style=color:#1f2328>().</span>DirectoryExists<span style=color:#1f2328>(</span><span style=color:#0550ae>*</span>FolderPath<span style=color:#1f2328>))</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>		<span style=color:#cf222e>return</span><span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>	<span style=color:#cf222e>bool</span> State <span style=color:#0550ae>=</span> IFileManager<span style=color:#0550ae>::</span>Get<span style=color:#1f2328>().</span>Move<span style=color:#1f2328>(</span><span style=color:#0550ae>*</span>FolderPath<span style=color:#1f2328>,</span> <span style=color:#0550ae>*</span>Item<span style=color:#0550ae>-&gt;</span>DiskPath<span style=color:#1f2328>,</span> <span style=color:#6639ba>true</span><span style=color:#1f2328>,</span> <span style=color:#6639ba>true</span><span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span>	Item<span style=color:#0550ae>-&gt;</span>CleanName <span style=color:#0550ae>=</span> ProposedName<span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>	<span style=color:#cf222e>this</span><span style=color:#0550ae>-&gt;</span>TreeViewPtr<span style=color:#0550ae>-&gt;</span>RequestTreeRefresh<span style=color:#1f2328>();</span>
+</span></span><span style=display:flex><span>	UE_LOG<span style=color:#1f2328>(</span>LogTemp<span style=color:#1f2328>,</span> Log<span style=color:#1f2328>,</span> TEXT<span style=color:#1f2328>(</span><span style=color:#0a3069>&#34;SDirTreeView, Rename %s&#34;</span><span style=color:#1f2328>),</span> <span style=color:#0550ae>*</span><span style=color:#1f2328>(</span>FolderPath <span style=color:#0550ae>+</span>  <span style=color:#0550ae>+</span> <span style=color:#1f2328>(</span>State <span style=color:#0550ae>?</span> <span style=color:#0a3069>&#34; Success&#34;</span> <span style=color:#0550ae>:</span> <span style=color:#0a3069>&#34; Fail&#34;</span><span style=color:#1f2328>)));</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>}</span>
+</span></span></code></pre></div><p>最终效果如下：
+<a href=/wp-content/uploads/2023/04/2023-07-28-18-46-36.png><img src=/wp-content/uploads/2023/04/2023-07-28-18-46-36.png alt></a></p><p>这样，同时调用 IFileManager 的 Move 方法，就完成了重命名的逻辑。</p><h2 id=7-版本控制角标显示>7. 版本控制角标显示</h2><p>版本控制的逻辑可以看这里，笔者跟踪了一下源码分析：<a href=/ue-plugin-access-sourcecodecontrol/>UE 版本控制逻辑分析</a>。
+此处仅仅处理整理角标添加方案，对文件添加显示当前版本控制状态的角标。</p><div class=highlight><pre tabindex=0 style=background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none><code class=language-CPP data-lang=CPP><span style=display:flex><span>	<span style=color:#cf222e>void</span> <span style=color:#6639ba>HandleSourceControlProviderChanged</span><span style=color:#1f2328>(</span><span style=color:#cf222e>class</span> <span style=color:#1f2328>ISourceControlProvider</span><span style=color:#0550ae>&amp;</span> OldProvider<span style=color:#1f2328>,</span> <span style=color:#cf222e>class</span> <span style=color:#1f2328>ISourceControlProvider</span><span style=color:#0550ae>&amp;</span> NewProvider<span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span>	<span style=color:#cf222e>void</span> <span style=color:#6639ba>HandleSourceControlStateChanged</span><span style=color:#1f2328>();</span>
+</span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span>    TSharedPtr<span style=color:#0550ae>&lt;</span>SLayeredImage<span style=color:#0550ae>&gt;</span> SCCStateWidget<span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>	FDelegateHandle SourceControlStateChangedDelegateHandle<span style=color:#1f2328>;</span>
+</span></span></code></pre></div><p>头文件需要新增两个回调方法，一个角标对应的 UI，以及绑定回调的句柄，用于 UI 析构时解绑。使用方法如下：</p><div class=highlight><pre tabindex=0 style=background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none><code class=language-CPP data-lang=CPP><span style=display:flex><span><span style=color:#cf222e>void</span> SDirTreeItem<span style=color:#0550ae>::</span>Construct<span style=color:#1f2328>(</span><span style=color:#cf222e>const</span> FArguments<span style=color:#0550ae>&amp;</span> InArgs<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>    <span style=color:#1f2328>...</span>
+</span></span><span style=display:flex><span>    <span style=color:#cf222e>this</span><span style=color:#0550ae>-&gt;</span>ChildSlot
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>[</span>
+</span></span><span style=display:flex><span>		SNew<span style=color:#1f2328>(</span>SBox<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>.</span>WidthOverride<span style=color:#1f2328>(</span><span style=color:#0550ae>200.0f</span><span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>[</span>
+</span></span><span style=display:flex><span>			SNew<span style=color:#1f2328>(</span>SHorizontalBox<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>			<span style=color:#0550ae>+</span> SHorizontalBox<span style=color:#0550ae>::</span>Slot<span style=color:#1f2328>()</span>
+</span></span><span style=display:flex><span>			  <span style=color:#1f2328>.</span>VAlign<span style=color:#1f2328>(</span>VAlign_Center<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>			  <span style=color:#1f2328>.</span>AutoWidth<span style=color:#1f2328>()</span>
+</span></span><span style=display:flex><span>			  <span style=color:#1f2328>.</span>Padding<span style=color:#1f2328>(</span><span style=color:#0550ae>0</span><span style=color:#1f2328>,</span> <span style=color:#0550ae>0</span><span style=color:#1f2328>,</span> <span style=color:#0550ae>4</span><span style=color:#1f2328>,</span> <span style=color:#0550ae>0</span><span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>			<span style=color:#1f2328>[</span>
+</span></span><span style=display:flex><span>				SNew<span style=color:#1f2328>(</span>SOverlay<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>				<span style=color:#0550ae>+</span> SOverlay<span style=color:#0550ae>::</span>Slot<span style=color:#1f2328>()</span>
+</span></span><span style=display:flex><span>				<span style=color:#1f2328>[</span>
+</span></span><span style=display:flex><span>					<span style=color:#cf222e>this</span><span style=color:#0550ae>-&gt;</span>CreateIcon<span style=color:#1f2328>().</span>ToSharedRef<span style=color:#1f2328>()</span>
+</span></span><span style=display:flex><span>				<span style=color:#1f2328>]</span>
+</span></span><span style=display:flex><span>				<span style=color:#0550ae>+</span> SOverlay<span style=color:#0550ae>::</span>Slot<span style=color:#1f2328>()</span>
+</span></span><span style=display:flex><span>				  <span style=color:#1f2328>.</span>HAlign<span style=color:#1f2328>(</span>HAlign_Right<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>				  <span style=color:#1f2328>.</span>VAlign<span style=color:#1f2328>(</span>VAlign_Top<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>				<span style=color:#1f2328>[</span>
+</span></span><span style=display:flex><span>					SNew<span style=color:#1f2328>(</span>SBox<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>				<span style=color:#1f2328>.</span>WidthOverride<span style=color:#1f2328>(</span>IconOverlaySize<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>				<span style=color:#1f2328>.</span>HeightOverride<span style=color:#1f2328>(</span>IconOverlaySize<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>					<span style=color:#1f2328>[</span>
+</span></span><span style=display:flex><span>						SAssignNew<span style=color:#1f2328>(</span><span style=color:#cf222e>this</span><span style=color:#0550ae>-&gt;</span>SCCStateWidget<span style=color:#1f2328>,</span> SLayeredImage<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>						<span style=color:#1f2328>.</span>Image<span style=color:#1f2328>(</span>FStyleDefaults<span style=color:#0550ae>::</span>GetNoBrush<span style=color:#1f2328>())</span>
+</span></span><span style=display:flex><span>					<span style=color:#1f2328>]</span>
+</span></span><span style=display:flex><span>				<span style=color:#1f2328>]</span>
+</span></span><span style=display:flex><span>			<span style=color:#1f2328>]</span>
+</span></span><span style=display:flex><span>			<span style=color:#0550ae>+</span> SHorizontalBox<span style=color:#0550ae>::</span>Slot<span style=color:#1f2328>()</span>
+</span></span><span style=display:flex><span>			  <span style=color:#1f2328>.</span>VAlign<span style=color:#1f2328>(</span>VAlign_Center<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>			  <span style=color:#1f2328>.</span>AutoWidth<span style=color:#1f2328>()</span>
+</span></span><span style=display:flex><span>			<span style=color:#1f2328>[</span>
+</span></span><span style=display:flex><span>				SNew<span style=color:#1f2328>(</span>SInlineEditableTextBlock<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>				<span style=color:#1f2328>.</span>Text<span style=color:#1f2328>(</span><span style=color:#cf222e>this</span><span style=color:#1f2328>,</span> <span style=color:#0550ae>&amp;</span>SDirectoryTreeItem<span style=color:#0550ae>::</span>GetNameText<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>			<span style=color:#1f2328>]</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>]</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>];</span>
+</span></span><span style=display:flex><span>    <span style=color:#1f2328>...</span>
+</span></span><span style=display:flex><span>	ISourceControlModule<span style=color:#0550ae>::</span>Get<span style=color:#1f2328>().</span>RegisterProviderChanged<span style=color:#1f2328>(</span>FSourceControlProviderChanged<span style=color:#0550ae>::</span>FDelegate<span style=color:#0550ae>::</span>CreateSP<span style=color:#1f2328>(</span><span style=color:#cf222e>this</span><span style=color:#1f2328>,</span> <span style=color:#0550ae>&amp;</span>SDirTreeItem<span style=color:#0550ae>::</span>HandleSourceControlProviderChanged<span style=color:#1f2328>));</span>
+</span></span><span style=display:flex><span>	SourceControlStateChangedDelegateHandle <span style=color:#0550ae>=</span> ISourceControlModule<span style=color:#0550ae>::</span>Get<span style=color:#1f2328>().</span>GetProvider<span style=color:#1f2328>().</span>RegisterSourceControlStateChanged_Handle<span style=color:#1f2328>(</span>FSourceControlStateChanged<span style=color:#0550ae>::</span>FDelegate<span style=color:#0550ae>::</span>CreateSP<span style=color:#1f2328>(</span><span style=color:#cf222e>this</span><span style=color:#1f2328>,</span> <span style=color:#0550ae>&amp;</span>SDirTreeItem<span style=color:#0550ae>::</span>HandleSourceControlStateChanged<span style=color:#1f2328>));</span>
+</span></span><span style=display:flex><span>	
+</span></span><span style=display:flex><span>	<span style=color:#cf222e>this</span><span style=color:#0550ae>-&gt;</span>HandleSourceControlStateChanged<span style=color:#1f2328>();</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>}</span>
+</span></span></code></pre></div><p>完成对应绑定工作。方法内逻辑如下：</p><div class=highlight><pre tabindex=0 style=background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none><code class=language-CPP data-lang=CPP><span style=display:flex><span><span style=color:#cf222e>void</span> SDirectoryTreeItem<span style=color:#0550ae>::</span>HandleSourceControlProviderChanged<span style=color:#1f2328>(</span>ISourceControlProvider<span style=color:#0550ae>&amp;</span> OldProvider<span style=color:#1f2328>,</span>
+</span></span><span style=display:flex><span>	ISourceControlProvider<span style=color:#0550ae>&amp;</span> NewProvider<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>	OldProvider<span style=color:#1f2328>.</span>UnregisterSourceControlStateChanged_Handle<span style=color:#1f2328>(</span>SourceControlStateChangedDelegateHandle<span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span>	SourceControlStateChangedDelegateHandle <span style=color:#0550ae>=</span> NewProvider<span style=color:#1f2328>.</span>RegisterSourceControlStateChanged_Handle<span style=color:#1f2328>(</span>FSourceControlStateChanged<span style=color:#0550ae>::</span>FDelegate<span style=color:#0550ae>::</span>CreateSP<span style=color:#1f2328>(</span><span style=color:#cf222e>this</span><span style=color:#1f2328>,</span> <span style=color:#0550ae>&amp;</span>SDirectoryTreeItem<span style=color:#0550ae>::</span>HandleSourceControlStateChanged<span style=color:#1f2328>));</span>
+</span></span><span style=display:flex><span>	<span style=color:#57606a>// Reset this so the state will be queried from the new provider on the next Tick
+</span></span></span><span style=display:flex><span>	<span style=color:#57606a>// SourceControlStateDelay = 0.0f;
+</span></span></span><span style=display:flex><span>	<span style=color:#57606a>// bSourceControlStateRequested = false;
+</span></span></span><span style=display:flex><span>	HandleSourceControlStateChanged<span style=color:#1f2328>();</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span><span style=color:#cf222e>void</span> SDirectoryTreeItem<span style=color:#0550ae>::</span>HandleSourceControlStateChanged<span style=color:#1f2328>()</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>	<span style=color:#cf222e>if</span> <span style=color:#1f2328>(</span><span style=color:#cf222e>this</span><span style=color:#0550ae>-&gt;</span>TreeItem<span style=color:#1f2328>.</span>Pin<span style=color:#1f2328>()</span> <span style=color:#0550ae>&amp;&amp;</span> <span style=color:#0550ae>!</span><span style=color:#cf222e>this</span><span style=color:#0550ae>-&gt;</span>TreeItem<span style=color:#1f2328>.</span>Pin<span style=color:#1f2328>()</span><span style=color:#0550ae>-&gt;</span>bIsDirectory <span style=color:#0550ae>&amp;&amp;</span> ISourceControlModule<span style=color:#0550ae>::</span>Get<span style=color:#1f2328>().</span>IsEnabled<span style=color:#1f2328>())</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>		FString Path <span style=color:#0550ae>=</span> <span style=color:#cf222e>this</span><span style=color:#0550ae>-&gt;</span>TreeItem<span style=color:#1f2328>.</span>Pin<span style=color:#1f2328>()</span><span style=color:#0550ae>-&gt;</span>DiskPath<span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>		FSourceControlStatePtr SourceControlState <span style=color:#0550ae>=</span> ISourceControlModule<span style=color:#0550ae>::</span>Get<span style=color:#1f2328>().</span>GetProvider<span style=color:#1f2328>().</span>GetState<span style=color:#1f2328>(</span>Path<span style=color:#1f2328>,</span> EStateCacheUsage<span style=color:#0550ae>::</span>Use<span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span>		<span style=color:#cf222e>if</span> <span style=color:#1f2328>(</span>SourceControlState<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>			<span style=color:#cf222e>if</span> <span style=color:#1f2328>(</span><span style=color:#cf222e>this</span><span style=color:#0550ae>-&gt;</span>SCCStateWidget<span style=color:#1f2328>.</span>IsValid<span style=color:#1f2328>())</span>
+</span></span><span style=display:flex><span>			<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>				<span style=color:#cf222e>this</span><span style=color:#0550ae>-&gt;</span>SCCStateWidget<span style=color:#0550ae>-&gt;</span>SetFromSlateIcon<span style=color:#1f2328>(</span>SourceControlState<span style=color:#0550ae>-&gt;</span>GetIcon<span style=color:#1f2328>());</span>
+</span></span><span style=display:flex><span>			<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>}</span>
+</span></span></code></pre></div><p>这里下方的 GetState 方法的 EStateCacheUsage 制定了使用缓存的 State，此处使用 Force 形式的话，第一次打开根据根目录文件数量，会有 500ms * FilesNumber 的耗时，当展开折叠时，也会十分卡顿，因此还是推荐使用 UseCache，转而在合适的时机提前强制同步一次。
+笔者这里在 SDirectoryTreeView 的 Construct 方法里完成了强制同步的逻辑：</p><div class=highlight><pre tabindex=0 style=background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none><code class=language-CPP data-lang=CPP><span style=display:flex><span><span style=color:#cf222e>void</span> SDirectoryTreeView<span style=color:#0550ae>::</span>UpdatePathFilesSCCState<span style=color:#1f2328>()</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>	TArray<span style=color:#0550ae>&lt;</span>FString<span style=color:#0550ae>&gt;</span> FilesAddToSCC<span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>	FString SearchFile <span style=color:#0550ae>=</span> <span style=color:#0a3069>&#34;*.*&#34;</span><span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>	IFileManager<span style=color:#0550ae>::</span>Get<span style=color:#1f2328>().</span>FindFilesRecursive<span style=color:#1f2328>(</span>FilesAddToSCC<span style=color:#1f2328>,</span> <span style=color:#0550ae>*</span><span style=color:#cf222e>this</span><span style=color:#0550ae>-&gt;</span>CurrentRootPath<span style=color:#1f2328>,</span> <span style=color:#0550ae>*</span>SearchFile<span style=color:#1f2328>,</span> <span style=color:#6639ba>true</span><span style=color:#1f2328>,</span> <span style=color:#6639ba>false</span><span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span>	
+</span></span><span style=display:flex><span>	ISourceControlProvider<span style=color:#0550ae>&amp;</span> SourceControlProvider <span style=color:#0550ae>=</span> ISourceControlModule<span style=color:#0550ae>::</span>Get<span style=color:#1f2328>().</span>GetProvider<span style=color:#1f2328>();</span>
+</span></span><span style=display:flex><span>	TSharedPtr<span style=color:#0550ae>&lt;</span>FUpdateStatus<span style=color:#1f2328>,</span> ESPMode<span style=color:#0550ae>::</span>ThreadSafe<span style=color:#0550ae>&gt;</span> UpdateStatusOp <span style=color:#0550ae>=</span> ISourceControlOperation<span style=color:#0550ae>::</span>Create<span style=color:#0550ae>&lt;</span>FUpdateStatus<span style=color:#0550ae>&gt;</span><span style=color:#1f2328>();</span>
+</span></span><span style=display:flex><span>	UpdateStatusOp<span style=color:#0550ae>-&gt;</span>SetForceUpdate<span style=color:#1f2328>(</span><span style=color:#6639ba>true</span><span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span>	SourceControlProvider<span style=color:#1f2328>.</span>Execute<span style=color:#1f2328>(</span>UpdateStatusOp<span style=color:#1f2328>.</span>ToSharedRef<span style=color:#1f2328>(),</span> FilesAddToSCC<span style=color:#1f2328>,</span> EConcurrency<span style=color:#0550ae>::</span>Asynchronous<span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>}</span>
+</span></span></code></pre></div><p>最终效果如下：
+<a href=/wp-content/uploads/2023/04/2023-07-28-18-16-02.png><img src=/wp-content/uploads/2023/04/2023-07-28-18-16-02.png alt></a></p><h2 id=8-监听本地文件变动>8. 监听本地文件变动</h2><p>当本地文件发生变动时，我们的树形结构里并不会收到相应并处理，也就是说，没有完成本地到自定义树形结构的同步，因此这里考虑添加一个 DirectoryWatcher，监听本地文件变动并执行相应处理操作,相关逻辑如下：</p><div class=highlight><pre tabindex=0 style=background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none><code class=language-CPP data-lang=CPP><span style=display:flex><span><span style=color:#57606a>// .h
+</span></span></span><span style=display:flex><span>FDelegateHandle WatcherDelegate<span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span><span style=color:#57606a>/* 本地目录变更 */</span>
+</span></span><span style=display:flex><span><span style=color:#cf222e>void</span> <span style=color:#6639ba>OnDirectoryChanged</span><span style=color:#1f2328>(</span><span style=color:#cf222e>const</span> TArray<span style=color:#0550ae>&lt;</span>FFileChangeData<span style=color:#0550ae>&gt;&amp;</span> FileChanges<span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span><span style=color:#cf222e>void</span> <span style=color:#6639ba>UnbindWatcher</span><span style=color:#1f2328>();</span>
+</span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span><span style=color:#57606a>// cpp
+</span></span></span><span style=display:flex><span><span style=color:#cf222e>void</span> SDirectoryTreeView<span style=color:#0550ae>::</span>Construct<span style=color:#1f2328>(</span><span style=color:#cf222e>const</span> FArguments<span style=color:#0550ae>&amp;</span> InArgs<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>    <span style=color:#1f2328>...</span>
+</span></span><span style=display:flex><span>    FDirectoryWatcherModule<span style=color:#0550ae>&amp;</span> DirectoryWatcherModule <span style=color:#0550ae>=</span> FModuleManager<span style=color:#0550ae>::</span>LoadModuleChecked<span style=color:#0550ae>&lt;</span>FDirectoryWatcherModule<span style=color:#0550ae>&gt;</span><span style=color:#1f2328>(</span><span style=color:#0a3069>&#34;DirectoryWatcher&#34;</span><span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span>	IDirectoryWatcher<span style=color:#0550ae>*</span> DirectoryWatcher <span style=color:#0550ae>=</span> DirectoryWatcherModule<span style=color:#1f2328>.</span>Get<span style=color:#1f2328>();</span>
+</span></span><span style=display:flex><span>	<span style=color:#cf222e>if</span> <span style=color:#1f2328>(</span>DirectoryWatcher <span style=color:#0550ae>!=</span> <span style=color:#cf222e>nullptr</span><span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>		IDirectoryWatcher<span style=color:#0550ae>::</span>FDirectoryChanged Callback <span style=color:#0550ae>=</span> IDirectoryWatcher<span style=color:#0550ae>::</span>FDirectoryChanged<span style=color:#0550ae>::</span>CreateRaw<span style=color:#1f2328>(</span>
+</span></span><span style=display:flex><span>			<span style=color:#cf222e>this</span><span style=color:#1f2328>,</span> <span style=color:#0550ae>&amp;</span>SDirectoryTreeView<span style=color:#0550ae>::</span>OnDirectoryChanged<span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span>		DirectoryWatcher<span style=color:#0550ae>-&gt;</span>RegisterDirectoryChangedCallback_Handle<span style=color:#1f2328>(</span><span style=color:#cf222e>this</span><span style=color:#0550ae>-&gt;</span>CurrentRootPath<span style=color:#1f2328>,</span> Callback<span style=color:#1f2328>,</span> <span style=color:#cf222e>this</span><span style=color:#0550ae>-&gt;</span>WatcherDelegate<span style=color:#1f2328>,</span>
+</span></span><span style=display:flex><span>																  IDirectoryWatcher<span style=color:#0550ae>::</span>WatchOptions<span style=color:#0550ae>::</span>IncludeDirectoryChanges<span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>    <span style=color:#1f2328>...</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span><span style=color:#cf222e>void</span> SDirectoryTreeView<span style=color:#0550ae>::</span>OnDirectoryChanged<span style=color:#1f2328>(</span><span style=color:#cf222e>const</span> TArray<span style=color:#0550ae>&lt;</span>FFileChangeData<span style=color:#0550ae>&gt;&amp;</span> FileChanges<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span>	<span style=color:#cf222e>this</span><span style=color:#0550ae>-&gt;</span>RebuildDirTreeView<span style=color:#1f2328>();</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span><span style=color:#cf222e>void</span> SDirectoryTreeView<span style=color:#0550ae>::</span>UnbindWatcher<span style=color:#1f2328>()</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>	<span style=color:#cf222e>if</span> <span style=color:#1f2328>(</span><span style=color:#0550ae>!</span><span style=color:#cf222e>this</span><span style=color:#0550ae>-&gt;</span>WatcherDelegate<span style=color:#1f2328>.</span>IsValid<span style=color:#1f2328>())</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>		<span style=color:#cf222e>return</span><span style=color:#1f2328>;</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>	<span style=color:#cf222e>if</span> <span style=color:#1f2328>(</span>FDirectoryWatcherModule<span style=color:#0550ae>*</span> Module <span style=color:#0550ae>=</span> FModuleManager<span style=color:#0550ae>::</span>GetModulePtr<span style=color:#0550ae>&lt;</span>FDirectoryWatcherModule<span style=color:#0550ae>&gt;</span><span style=color:#1f2328>(</span>TEXT<span style=color:#1f2328>(</span><span style=color:#0a3069>&#34;DirectoryWatcher&#34;</span><span style=color:#1f2328>)))</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>		<span style=color:#cf222e>if</span> <span style=color:#1f2328>(</span>IDirectoryWatcher<span style=color:#0550ae>*</span> DirectoryWatcher <span style=color:#0550ae>=</span> Module<span style=color:#0550ae>-&gt;</span>Get<span style=color:#1f2328>())</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>			DirectoryWatcher<span style=color:#0550ae>-&gt;</span>UnregisterDirectoryChangedCallback_Handle<span style=color:#1f2328>(</span><span style=color:#cf222e>this</span><span style=color:#0550ae>-&gt;</span>CurrentRootPath<span style=color:#1f2328>,</span> <span style=color:#cf222e>this</span><span style=color:#0550ae>-&gt;</span>WatcherDelegate<span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span>		<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>	<span style=color:#cf222e>this</span><span style=color:#0550ae>-&gt;</span>WatcherDelegate<span style=color:#1f2328>.</span>Reset<span style=color:#1f2328>();</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span>SDirectoryTreeView<span style=color:#0550ae>::~</span>SDirectoryTreeView<span style=color:#1f2328>()</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>	<span style=color:#cf222e>this</span><span style=color:#0550ae>-&gt;</span>UnbindWatcher<span style=color:#1f2328>();</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>}</span>
+</span></span></code></pre></div><p>这样我们就实现了当本地目录发生变动时，重建节点的逻辑，此处可以接入优化逻辑，例如不进行整体重建，或是某些程序内导致的操作不触发重建等等，笔者此处简单重建，不再设计优化方案。</p><h2 id=9-缓存展开折叠状态>9. 缓存展开折叠状态</h2><p>上述诸多操作，以及在本地的文件、文件夹操作，均会使得已经展开的节点再次折叠，因此考虑需要缓存折叠展开状态。这里考虑使用 TSet<fstring> 类型的成员变量存储一个被折叠的节点路径，在重建时若存在，则默认展开节点即可。代码如下：</p><div class=highlight><pre tabindex=0 style=background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none><code class=language-CPP data-lang=CPP><span style=display:flex><span><span style=color:#cf222e>void</span> SDirectoryTreeView<span style=color:#0550ae>::</span>Construct<span style=color:#1f2328>(</span><span style=color:#cf222e>const</span> FArguments<span style=color:#0550ae>&amp;</span> InArgs<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>	SAssignNew<span style=color:#1f2328>(</span><span style=color:#cf222e>this</span><span style=color:#0550ae>-&gt;</span>TreeViewPtr<span style=color:#1f2328>,</span> SDirTreeViewPtr<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>    <span style=color:#1f2328>...</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>.</span>OnExpansionChanged<span style=color:#1f2328>(</span><span style=color:#cf222e>this</span><span style=color:#1f2328>,</span> <span style=color:#0550ae>&amp;</span>SDirectoryTreeView<span style=color:#0550ae>::</span>OnExpansionChanged<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>    <span style=color:#1f2328>...</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span><span style=color:#cf222e>void</span> SDirectoryTreeView<span style=color:#0550ae>::</span>OnExpansionChanged<span style=color:#1f2328>(</span>TSharedPtr<span style=color:#0550ae>&lt;</span>FDirectoryTreeItem<span style=color:#0550ae>&gt;</span> Item<span style=color:#1f2328>,</span> <span style=color:#cf222e>bool</span> bIsExpanded<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>	<span style=color:#cf222e>if</span> <span style=color:#1f2328>(</span>bIsExpanded<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>		<span style=color:#cf222e>this</span><span style=color:#0550ae>-&gt;</span>ExpansionItemPath<span style=color:#1f2328>.</span>Add<span style=color:#1f2328>(</span>Item<span style=color:#0550ae>-&gt;</span>DiskPath<span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>	<span style=color:#cf222e>else</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>		<span style=color:#cf222e>this</span><span style=color:#0550ae>-&gt;</span>ExpansionItemPath<span style=color:#1f2328>.</span>Remove<span style=color:#1f2328>(</span>Item<span style=color:#0550ae>-&gt;</span>DiskPath<span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>}</span>
+</span></span></code></pre></div><p>绑定代理回调 OnExpansionChanged 即可，所有的展开与否状态变化都会回调到此处，在此处维护好我们的已展开路径即可。</p><div class=highlight><pre tabindex=0 style=background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none><code class=language-CPP data-lang=CPP><span style=display:flex><span><span style=color:#cf222e>void</span> SDirectoryTreeView<span style=color:#0550ae>::</span>ConstructChildrenRecursively<span style=color:#1f2328>(</span>FDirTreeInstanceItem TreeItem<span style=color:#1f2328>)</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>	<span style=color:#cf222e>if</span> <span style=color:#1f2328>(</span><span style=color:#cf222e>this</span><span style=color:#0550ae>-&gt;</span>ExpansionItemPath<span style=color:#1f2328>.</span>Find<span style=color:#1f2328>(</span>TreeItem<span style=color:#0550ae>-&gt;</span>DiskPath<span style=color:#1f2328>))</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>{</span>
+</span></span><span style=display:flex><span>		<span style=color:#cf222e>this</span><span style=color:#0550ae>-&gt;</span>TreeViewPtr<span style=color:#0550ae>-&gt;</span>SetItemExpansion<span style=color:#1f2328>(</span>TreeItem<span style=color:#1f2328>,</span> <span style=color:#6639ba>true</span><span style=color:#1f2328>);</span>
+</span></span><span style=display:flex><span>	<span style=color:#1f2328>}</span>
+</span></span><span style=display:flex><span>    <span style=color:#1f2328>...</span>
+</span></span><span style=display:flex><span><span style=color:#1f2328>}</span>
+</span></span></code></pre></div><p>在重建节点时，判断我们存储的 Set 中是否存在，并设置相应状态即可完成缓存节点状态功能。</p><p>为了方便梳理文章，本文新建了测试 Plugin，插件开发流程不再赘述，可参考本文：<a href=/ue_plugin_development/>UE插件开发流程</a>。</p><p>代码为便于文章阅读及逻辑，未按照职责划分，按照文章顺序处理，切勿直接参考使用。
+代码已上传：<a href=https://github.com/dzxmxd/SDirTreeView>自定义通用树形控件开发 GitHub</a></p></div><ul class="terms tag-list" aria-label=标签><li><a href=/tag/c/>#C++</a></li><li><a href=/tag/editor/>#Editor</a></li><li><a href=/tag/treeview/>#TreeView</a></li><li><a href=/tag/ue/>#UE</a></li><li><a href=/tag/ue5/>#UE5</a></li></ul></article></main><footer class=foot><a href=/>五里雾</a></footer></body></html>

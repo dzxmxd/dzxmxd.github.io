@@ -1,0 +1,256 @@
+<!doctype html><html lang=zh-CN><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>蓝桥杯模拟-十一届省赛第二场 · 五里雾</title><meta name=description content="如堕五里雾，一个爱设计的程序员。"><link rel=canonical href=https://dzxmxd.github.io/%E8%93%9D%E6%A1%A5%E6%9D%AF%E6%A8%A1%E6%8B%9F-%E5%8D%81%E4%B8%80%E5%B1%8A%E7%9C%81%E8%B5%9B%E7%AC%AC%E4%BA%8C%E5%9C%BA/><link rel=stylesheet href=/css/blog.css><link rel=alternate type=application/rss+xml title=五里雾 href=https://dzxmxd.github.io/index.xml></head><body><a class=skip href=#main>跳到正文</a><header class=masthead><a class=wordmark href=/>五里雾</a><nav aria-label=主导航><a href=/>文章</a>
+<a href=/tileline/>时间线</a>
+<a href=/index.xml>RSS</a></nav></header><main id=main><article class=article><header class=intro><time datetime=2021-03-18>2021 年 03 月 18 日</time><h1>蓝桥杯模拟-十一届省赛第二场</h1><ul class=terms><li><a href=/%E5%88%B7%E9%A2%98%E8%AE%B0%E5%BD%95/>刷题记录</a></li><li><a href=/%E5%88%B7%E9%A2%98%E8%AE%B0%E5%BD%95/%E8%93%9D%E6%A1%A5%E6%9D%AF/>蓝桥杯</a></li></ul></header><div class=prose><h5 id=试题a门牌制作>试题A：门牌制作</h5><figure class="wp-block-image size-full"><img alt class=wp-image-1300 src=/wp-content/uploads/2022/03/image-48.png></figure><pre tabindex=0><code>ans = 0
+for i in range(1,2021):
+    ans += str(i).count(&#34;2&#34;)
+print(ans)
+</code></pre><h5 id=试题b寻找2020>试题B：寻找2020</h5><figure class="wp-block-image size-full"><img alt class=wp-image-1301 src=/wp-content/uploads/2022/03/image-49.png></figure><pre tabindex=0><code>
+# 比较乱，有时间再优化
+import re
+def num(s):
+    count =0
+    for i in range(300):
+        p=re.findall(&#39;2020&#39;,s[i])
+        count+=(len(p))
+    return count
+def num2(s):
+    count =0
+    for i in range(len(s)):
+        p=re.findall(&#39;2020&#39;,s[i])
+        count+=(len(p))
+    return count
+with open(&#34;2020.txt&#34;,&#34;r&#34;) as f:
+    # 横行
+    t = f.readlines()
+    s=[]
+    for line in t:
+        line = line.strip(&#39;\n&#39;)
+        s.append(line)
+    count=0
+    count+= num(s)
+    
+    # 竖列
+    s1=[]
+    for i in range(300):
+        t=[]
+        for j in range(300):
+            t.append(s[j][i])
+        s1.append(&#39;&#39;.join(t))
+    #print(s1)
+    count+= num(s1)
+    # 左上-&gt;右下
+    s2=[]
+    for i in range(300):
+        i_term=i
+        t=[]
+        for j in range(300):
+            t.append(s[i_term][j])
+            i_term+=1
+            if(i_term&gt;299):
+                break
+        s2.append(&#39;&#39;.join(t))
+    #print(s2)
+    for i in range(1,300):
+        i_term=i
+        t=[]
+        for j in range(0,300):
+            t.append(s[j][i_term])
+            i_term+=1
+            if(i_term&gt;299):
+                break
+        s2.append(&#39;&#39;.join(t))
+    #print(s2)
+    count+=(num2(s2))
+    print(count)
+</code></pre><h5 id=试题c跑步锻炼>试题C：跑步锻炼</h5><figure class="wp-block-image size-full"><img alt class=wp-image-1303 src=/wp-content/uploads/2022/03/image-50.png></figure><pre tabindex=0><code>month=[0,31,28,31,30,31,30,31,31,30,31,30,31]
+year=2000
+m=1
+day=1
+week=5
+num=0
+while(year!=2020 or m!=10 or day!=2):
+    if(year%400==0 or (year%4==0 and year%100!=0)):
+        month[2]=29
+    else:
+        month[2]=28
+    if(day&gt;month[m]):
+        m+=1
+        day=1
+        if(m&gt;12):
+            year+=1
+            m=1
+    week=(week+1)%7
+    if(week==1 or day==1):
+        num+=1
+    day+=1
+    num+=1
+print(num)
+</code></pre><pre tabindex=0><code># 调库
+import datetime
+begin=datetime.datetime(2000,1,1)
+end=datetime.datetime(2020,10,1)
+day1=datetime.timedelta(days=1)
+count=0
+while(begin&lt;=end):
+    if(begin.day==1 or begin.weekday()==0):
+        count+=2
+    else:
+        count+=1
+    begin+=day1
+print(count)
+</code></pre><h5 id=试题d蛇型填数>试题D：蛇型填数</h5><figure class="wp-block-image size-full"><img alt class=wp-image-1305 src=/wp-content/uploads/2022/03/image-51.png></figure><pre tabindex=0><code>number=1
+k=0
+def shexing(a,n,m,k,number):
+    for i in range(k,m-k):
+        a[k][i]=number
+        number+=1
+    if(number&gt;n*m):
+        return 0
+
+    for i in range(k+1,n-k):
+        a[i][m-k-1]=number
+        number+=1
+
+    for i in range(m-k-2,k-1,-1):
+        a[n-k-1][i]=number
+        number+=1
+
+    for i in range(n-k-2,k,-1):
+        a[i][k]=number
+        number+=1
+
+    shexing(a,n,m,k+1,number)
+n,m=map(int,input().split(&#39; &#39;))
+a=[]
+for i in range(n):
+    a.append([])
+    for j in range(m):
+        a[i].append(0)
+shexing(a,n,m,0,1)
+for i in range(n):
+    print(a[i])
+</code></pre><h5 id=试题e排序>试题E：排序</h5><figure class="wp-block-image size-full"><img alt class=wp-image-1307 src=/wp-content/uploads/2022/03/image-52.png></figure><p>不会。</p><pre tabindex=0><code>st1=&#39;jonmlkihgfedcba&#39;
+lst=list(st1)
+num=0
+for i in range(len(lst)):
+    for j in range(0,len(lst)-1):
+        if(ord(lst[j]) &gt; ord(lst[j+1])):
+            lst[j],lst[j+1]=lst[j+1],lst[j]
+            num+=1
+print(lst)
+print(num)
+</code></pre><h5 id=试题f成绩统计>试题F：成绩统计</h5><h6 id=问题描述>问题描述</h6><p>小蓝给学生们组织了一场考试，卷面总分为 100 分，每个学生的得分都是一个 0 到 100 的整数。</p><p>如果得分至少是 60 分，则称为及格。如果得分至少为 85 分，则称为优秀。</p><p>请计算及格率和优秀率，用百分数表示，百分号前的部分四舍五入保留整数。</p><h6 id=输入格式>输入格式</h6><p>输入的第一行包含一个整数 n，表示考试人数。</p><p>接下来 n 行，每行包含一个 0 至 100 的整数，表示一个学生的得分。</p><h6 id=输出格式>输出格式</h6><p>输出两行，每行一个百分数，分别表示及格率和优秀率。百分号前的部分四舍五入保留整数。</p><h6 id=样例输入>样例输入</h6><pre tabindex=0><code>7
+80
+92
+56
+74
+88
+100
+0
+</code></pre><h6 id=样例输出>样例输出</h6><pre tabindex=0><code>71%
+43%
+</code></pre><h6 id=评测用例规模与约定>评测用例规模与约定</h6><p>对于 50% 的评测用例，1≤n≤100。</p><p>对于所有评测用例，1≤n≤10000。</p><pre tabindex=0><code>n=int(input())
+youxiu=0
+jige=0
+for i in range(n):
+    score=int(input())
+    if(score&gt;=60):
+        jige+=1
+    if(score&gt;=85):
+        youxiu+=1
+jige=int(jige/n*100+0.5)
+youxiu=int(youxiu/n*100+0.5)
+print(jige,&#34;%\n&#34;,youxiu,&#34;%&#34;,sep=&#39;&#39;)
+</code></pre><h5 id=成绩g单词分析>成绩G：单词分析</h5><h6 id=问题描述>问题描述</h6><p>小蓝正在学习一门神奇的语言，这门语言中的单词都是由小写英文字母组成，有些单词很长，远远超过正常英文单词的长度。小蓝学了很长时间也记不住一些单词，他准备不再完全记忆这些单词，而是根据单词中哪个字母出现得最多来分辨单词。</p><p>现在，请你帮助小蓝，给了一个单词后，帮助他找到出现最多的字母和这个字母出现的次数。</p><h6 id=输入格式>输入格式</h6><p>输入一行包含一个单词，单词只由小写英文字母组成。</p><h6 id=输出格式>输出格式</h6><p>输出两行，第一行包含一个英文字母，表示单词中出现得最多的字母是哪个。如果有多个字母出现的次数相等，输出字典序最小的那个。</p><p>第二行包含一个整数，表示出现得最多的那个字母在单词中出现的次数。</p><h6 id=样例输入>样例输入</h6><pre tabindex=0><code>lanqiao
+</code></pre><h6 id=样例输出>样例输出</h6><pre tabindex=0><code>a
+2
+</code></pre><h6 id=样例输入-1>样例输入</h6><pre tabindex=0><code>longlonglongistoolong
+</code></pre><h6 id=样例输出-1>样例输出</h6><pre tabindex=0><code>o
+6
+</code></pre><h6 id=评测用例规模与约定>评测用例规模与约定</h6><p>对于所有的评测用例，输入的单词长度不超过 1000。</p><pre tabindex=0><code>word=list(input())
+t=-10
+letter=&#34;&#34;
+for i in word:
+    p=word.count(i)
+    if(p&gt;t):
+        t=p
+        letter=i
+    elif(p==t):
+        if(i&lt;letter):
+            letter=i
+print(letter,t,sep=&#34;\n&#34;)
+</code></pre><h5 id=试题h数字三角形>试题H：数字三角形</h5><h6 id=问题描述>问题描述</h6><figure class=wp-block-image><img alt=p1.png src=/media/external/number-triangle-example.png></figure><p>上图给出了一个数字三角形。从三角形的顶部到底部有很多条不同的路径。对于每条路径，把路径上面的数加起来可以得到一个和，你的任务就是找到最大的和。</p><p>路径上的每一步只能从一个数走到下一层和它最近的左边的那个数或者右边的那个数。此外，向左下走的次数与向右下走的次数相差不能超过 1。</p><h6 id=输入格式>输入格式</h6><p>输入的第一行包含一个整数N (1&lt;N≤100)，表示三角形的行数。下面的 N 行给出数字三角形。数字三角形上的数都是 0 至 100 之间的整数。</p><h6 id=输出格式>输出格式</h6><p>输出一个整数，表示答案。</p><h6 id=样例输入>样例输入</h6><pre tabindex=0><code>5
+7
+3 8
+8 1 0 
+2 7 4 4
+4 5 2 6 5
+</code></pre><h6 id=样例输出>样例输出</h6><pre tabindex=0><code>27
+</code></pre><pre tabindex=0><code># 正确50%
+def solve(m,n): # 第m层 第n个数
+    if(n!=0 and m!=0 and m&gt;=n):
+        return lst[m][n]+max(solve(m-1,n-1),solve(m-1,n))
+    elif(m!=0 and n==0):
+        return lst[m][n]+solve(m-1,n)
+    elif(m==0):
+        return lst[0][0]
+    else:
+        return -1
+
+n=int(input())
+lst=[]
+for i in range(n):
+    st=input()
+    st=st.strip()
+    lst.append(list(map(int,st.split(&#34; &#34;))))
+if(n%2==0): #所有后续都从最中间数值开始
+    n+=1
+    lst.append([0 for i in range(n)])
+x=n-1
+y=n//2+1-1
+print(solve(x,y))
+</code></pre><h5 id=试题i平面切分>试题I：平面切分</h5><h6 id=问题描述>问题描述</h6><p>平面上有 N 条直线，其中第 i 条直线是 y=Ai⋅x+Bi。</p><p>请计算这些直线将平面分成了几个部分。</p><h6 id=输入格式>输入格式</h6><p>第一行包含一个整数 N。</p><p>以下N行，每行包含两个整数 Ai,Bi。</p><h6 id=输出格式>输出格式</h6><p>一个整数代表答案。</p><h6 id=样例输入>样例输入</h6><pre tabindex=0><code>3
+1 1
+2 2
+3 3
+</code></pre><h6 id=样例输出>样例输出</h6><pre tabindex=0><code>6
+</code></pre><h6 id=评测用例规模与约定>评测用例规模与约定</h6><p>对于 50 的评测用例，1≤N≤4, −10≤Ai,Bi≤10。</p><p>对于所有评测用例，1≤N≤1000, −100000≤Ai,Bi≤100000。</p><pre tabindex=0><code># 正确20%
+import sys
+n=int(input())
+lst=[]
+for i in range(n):
+    lst.append(list(map(int,input().split(&#34; &#34;))))
+if(n==1):
+    print(2)
+    sys.exit()
+
+point=set()
+lst2=[]
+for i in lst:
+    for j in lst2:
+        if(i[0]==j[0] and i[1]==j[1]):
+            continue
+        else:
+            x=(j[1]-i[1])/(i[0]-j[0])
+            y=(j[1]*i[0]-i[1]*j[0])/(j[0]-i[0])
+            point.add((x,y))
+    lst2.append(i)
+print(len(point)+n+1)
+</code></pre><h5 id=试题j装饰珠>试题J：装饰珠</h5><h6 id=问题描述>问题描述</h6><p>在怪物猎人这一款游戏中，玩家可以通过给装备镶嵌不同的装饰珠来获取相应的技能，以提升自己的战斗能力。</p><p>已知猎人身上一共有 6 件装备，每件装备可能有若干个装饰孔，每个装饰孔有各自的等级，可以镶嵌一颗小于等于自身等级的装饰珠(也可以选择不镶嵌)。</p><p>装饰珠有 M 种，编号 1 至 M，分别对应 M 种技能，第 i 种装饰珠的等级为 Li，只能镶嵌在等级大于等于 Li 的装饰孔中。</p><p>对第 i 种技能来说，当装备相应技能的装饰珠数量达到 Ki 个时，会产生 Wi(Ki) 的价值。镶嵌同类技能的数量越多，产生的价值越大，即 Wi(Ki−1)&lt;Wi(Ki)。但每个技能都有上限 Pi(1≤Pi≤7)，当装备的珠子数量超过 Pi 时，只会产生 Wi(Pi) 的价值。</p><p>对于给定的装备和装饰珠数据，求解如何镶嵌装饰珠，使得 6 件装备能得到的总价值达到最大。</p><h6 id=输入格式>输入格式</h6><p>输入的第 1 至 6 行，包含 6 件装备的描述。其中第 i 的第一个整数 Ni 表示第 i 件装备的装饰孔数量。后面紧接着 Ni 个整数，分别表示该装备上每个装饰孔的等级 L(1≤L≤4)。</p><p>第 7 行包含一个正整数 M，表示装饰珠(技能)种类数量。</p><p>第 8 至 M+7 行，每行描述一种装饰珠(技能)的情况。每行的前两个整数 Lj(1≤Lj≤4) 和 Pj(1≤Pj≤7) 分别表示第 j 种装饰珠的等级和上限。接下来 Pj 个整数，其中第 k 个数表示装备该中装饰珠数量为 k 时的价值 Wj(k)。</p><h6 id=输出格式>输出格式</h6><p>输出一行包含一个整数，表示能够得到的最大价值。</p><h6 id=样例输入>样例输入</h6><pre tabindex=0><code>1 1
+2 1 2
+1 1
+2 2 2
+1 1
+1 3
+3
+1 5 1 2 3 5 8
+2 4 2 4 8 15
+3 2 5 10
+</code></pre><h6 id=样例输出>样例输出</h6><pre tabindex=0><code>20
+</code></pre><h6 id=样例说明>样例说明</h6><p>按照如下方式镶嵌珠子得到最大价值 20，括号内表示镶嵌的装饰珠的种类编号：</p><pre tabindex=0><code>1: (1)
+2: (1) (2)
+3: (1)
+4: (2) (2)
+5: (1)
+6: (2)
+</code></pre><p>4 颗技能 1 装饰珠，4 颗技能 2 装饰珠 W1(4)+W2(4)=5+15=20。</p><h6 id=评测用例规模与约定>评测用例规模与约定</h6><p>对于 30 的评测用例，1≤Ni≤10, 1≤M≤20, 1≤Wj(k)≤500；</p><p>对于所有评测用例，1≤Ni≤50, 1≤M≤10000, 1≤Wj(k)≤10000。</p></div></article></main><footer class=foot><a href=/>五里雾</a></footer></body></html>

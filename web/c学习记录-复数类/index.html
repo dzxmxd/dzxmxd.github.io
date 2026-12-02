@@ -1,0 +1,232 @@
+<!doctype html><html lang=zh-CN><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>C++学习记录-复数类 · 五里雾</title><meta name=description content="如堕五里雾，一个爱设计的程序员。"><link rel=canonical href=https://dzxmxd.github.io/c%E5%AD%A6%E4%B9%A0%E8%AE%B0%E5%BD%95-%E5%A4%8D%E6%95%B0%E7%B1%BB/><link rel=stylesheet href=/css/blog.css><link rel=alternate type=application/rss+xml title=五里雾 href=https://dzxmxd.github.io/index.xml></head><body><a class=skip href=#main>跳到正文</a><header class=masthead><a class=wordmark href=/>五里雾</a><nav aria-label=主导航><a href=/>文章</a>
+<a href=/tileline/>时间线</a>
+<a href=/index.xml>RSS</a></nav></header><main id=main><article class=article><header class=intro><time datetime=2020-07-30>2020 年 07 月 30 日</time><h1>C++学习记录-复数类</h1><ul class=terms><li><a href=/%E4%B8%93%E4%B8%9A%E5%AD%A6%E4%B9%A0/c%E5%AD%A6%E4%B9%A0%E8%AE%B0%E5%BD%95/>C++学习记录</a></li><li><a href=/%E4%B8%93%E4%B8%9A%E5%AD%A6%E4%B9%A0/>专业学习</a></li></ul></header><div class=prose><h5 id=实现复数类>实现复数类</h5><p>complex_test.cpp</p><pre tabindex=0><code>#include &lt;iostream&gt;
+#include &#34;complex.h&#34;
+#include&lt;iomanip&gt;
+
+using namespace std;
+
+ostream&amp;
+operator &lt;&lt; (ostream&amp; os, const complex&amp; x)
+{
+  return os &lt;&lt; &#39;(&#39; &lt;&lt; real (x) &lt;&lt; &#39;,&#39; &lt;&lt; imag (x) &lt;&lt; &#39;)&#39;;
+}
+
+int main()
+{
+  complex c1(2, 1);
+  complex c2(4, 0);
+
+  cout &lt;&lt;setw(20)&lt;&lt;&#34;c1 : &#34;&lt;&lt; c1 &lt;&lt; endl;
+  cout &lt;&lt;setw(20)&lt;&lt;&#34;c2 : &#34;&lt;&lt; c2 &lt;&lt; endl;
+  
+  cout &lt;&lt;setw(20)&lt;&lt;&#34;c1 + c2 : &#34;&lt;&lt; c1+c2 &lt;&lt; endl;
+  cout &lt;&lt;setw(20)&lt;&lt;&#34;c1 - c2 : &#34;&lt;&lt; c1-c2 &lt;&lt; endl;
+  cout &lt;&lt;setw(20)&lt;&lt;&#34;c1 * c2 : &#34;&lt;&lt; c1*c2 &lt;&lt; endl;
+  cout &lt;&lt;setw(20)&lt;&lt;&#34;c1 / 2 : &#34;&lt;&lt; c1 / 2 &lt;&lt; endl;
+  
+  cout &lt;&lt;setw(20)&lt;&lt;&#34;conj(c1) : &#34;&lt;&lt; conj(c1) &lt;&lt; endl;
+  cout &lt;&lt;setw(20)&lt;&lt;&#34;norm(c1) : &#34;&lt;&lt; norm(c1) &lt;&lt; endl;
+  cout &lt;&lt;setw(20)&lt;&lt;&#34;polar(10,4) : &#34;&lt;&lt; polar(10,4) &lt;&lt; endl;
+  
+  cout &lt;&lt;setw(20)&lt;&lt;&#34;(c1 += c2) : &#34;&lt;&lt; (c1 += c2) &lt;&lt; endl;
+  
+  cout &lt;&lt;setw(20)&lt;&lt;&#34;(c1 == c2) : &#34;&lt;&lt; (c1 == c2) &lt;&lt; endl;
+  cout &lt;&lt;setw(20)&lt;&lt;&#34;(c1 != c2) : &#34;&lt;&lt; (c1 != c2) &lt;&lt; endl;
+  cout &lt;&lt;setw(20)&lt;&lt;&#34;+c2 : &#34;&lt;&lt; +c2 &lt;&lt; endl;
+  cout &lt;&lt;setw(20)&lt;&lt;&#34;-c2 : &#34;&lt;&lt; -c2 &lt;&lt; endl;
+  
+  cout &lt;&lt;setw(20)&lt;&lt;&#34;(c2 - 2) : &#34;&lt;&lt; (c2 - 2) &lt;&lt; endl;
+  cout &lt;&lt;setw(20)&lt;&lt;&#34;(5 + c2) : &#34;&lt;&lt; (5 + c2) &lt;&lt; endl;
+  
+  return 0;
+}
+</code></pre><p>complex.h</p><pre tabindex=0><code>#ifndef __MYCOMPLEX__
+#define __MYCOMPLEX__
+
+class complex;
+complex&amp;
+    _doapl(complex* ths, const complex&amp; r);
+complex&amp;
+    _doami(complex* ths, const complex&amp; r);
+complex&amp;
+    _doaml(complex* ths, const complex&amp; r);
+
+
+class complex{
+public:
+    complex(double r = 0, double i = 0) : re(r), im(i){}
+    complex&amp; operator += (const complex&amp;);
+    complex&amp; operator -= (const complex&amp;);
+    complex&amp; operator *= (const complex&amp;);
+    complex&amp; operator /= (const complex&amp;);
+    double real() const  { return re; };
+    double imag() const  { return im; }
+
+private:
+    double re, im;
+
+    friend complex&amp; __doapl(complex * , const complex&amp; r);
+    friend complex&amp; __doami(complex * , const complex&amp; r);
+    friend complex&amp; __doaml(complex * , const complex&amp; r);
+};// complex
+
+// 加
+inline complex&amp;
+__doapl(complex* ths, const complex&amp; r){
+    ths-&gt;re += r.re;
+    ths-&gt;im += r.im;
+    return *ths;
+}
+
+inline complex&amp;
+complex::operator += (const complex&amp; r){
+    return __doapl(this, r);
+}
+
+// 减
+inline complex&amp;
+__doami(complex* ths, const complex&amp; r){
+    ths-&gt;re -= r.re;
+    ths-&gt;im -= r.im;
+    return *ths;
+}
+
+inline complex&amp;
+complex::operator -= (const complex&amp; r){
+    return __doapl(this, r);
+}
+
+// 乘
+inline complex&amp;
+__doaml(complex* ths, const complex&amp; r){
+    double f = ths-&gt;re * r.re - ths-&gt;im * r.im;
+    ths-&gt;im = ths-&gt;re * r.im + ths-&gt;im * r.re;
+    ths-&gt;re = f;
+    return *ths;
+}
+
+inline complex&amp;
+complex::operator *= (const complex&amp; r){
+    return __doapl(this, r);
+}
+
+inline double 
+imag (const complex&amp; x){
+    return x.imag();
+}
+
+inline double 
+real (const complex&amp; x){
+    return x.real();
+}
+
+// 加
+inline complex
+operator + (const complex&amp; x, const complex&amp; y){
+    return complex(real(x) + real(y), imag(x) + imag(y));
+}
+inline complex
+operator + (const complex&amp; x, double y){
+    return complex(real(x) + y, imag(x) + y);
+}
+inline complex
+operator + (double x, const complex&amp; y){
+    return complex(x + real(y), x + imag(y));
+}
+// 减
+inline complex
+operator - (const complex&amp; x, const complex&amp; y){
+    return complex(real(x) - real(y), imag(x) - imag(y));
+}
+inline complex
+operator - (const complex&amp; x, double y){
+    return complex(real(x) - y, imag(x) - y);
+}
+inline complex
+operator - (double x, const complex&amp; y){
+    return complex(x - real(y), x - imag(y));
+}
+// 乘
+inline complex
+operator * (const complex&amp; x, const complex&amp; y){
+    return complex(real(x) * real(y), imag(x) * imag(y));
+}
+inline complex
+operator * (const complex&amp; x, double y){
+    return complex(real(x) * y, imag(x) * y);
+}
+inline complex
+operator * (double x, const complex&amp; y){
+    return complex(x * real(y), x * imag(y));
+}
+// 除
+complex
+operator / (const complex&amp; x, double y){
+    return complex(real(x) / y, imag(x) / y);
+}
+
+// 正
+inline complex
+operator + (const complex&amp; x){
+    return x;
+}
+
+// 负
+inline complex
+operator - (const complex&amp; x){
+    return complex(-real(x), -imag(x));
+}
+
+inline bool
+operator == (const complex&amp; x, const complex&amp; y){
+    return real(x) == real(y) &amp;&amp; imag(x) == imag(y);
+}
+
+inline bool
+operator == (const complex&amp; x, double y){
+    return real(x) == y &amp;&amp; imag(x) == 0;
+}
+
+inline bool
+operator == (double x, const complex&amp; y){
+    return x == real(y) &amp;&amp; 0 == imag(y);
+}
+
+inline bool
+operator != (const complex&amp; x, const complex&amp; y)
+{
+  return real (x) != real (y) || imag (x) != imag (y);
+}
+
+inline bool
+operator != (const complex&amp; x, double y)
+{
+  return real (x) != y || imag (x) != 0;
+}
+
+inline bool
+operator != (double x, const complex&amp; y)
+{
+  return x != real (y) || imag (y) != 0;
+}
+
+#include&lt;cmath&gt;
+
+inline complex
+polar(double r, double t){
+    return complex(r * cos(t), r * sin(t));
+}
+
+inline complex
+conj(const complex&amp; x){
+    return complex(real(x), -imag(x));
+}
+
+inline complex
+norm(const complex&amp; x){
+    return real(x) * real(x) + imag(x) * imag(x);
+}
+
+#endif /* __MYCOMPLEX__ */
+</code></pre></div><ul class="terms tag-list" aria-label=标签><li><a href=/tag/c/>#C++</a></li><li><a href=/tag/complex/>#complex</a></li></ul></article></main><footer class=foot><a href=/>五里雾</a></footer></body></html>
